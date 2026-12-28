@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "Gnapika Customer App",
+    "slug": "gnapika-customer-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1e3a8a"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.gnapika.customerapp",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Allow Gnapika Customer App to access your microphone to record voice notes describing your computer issue.",
+        "NSCameraUsageDescription": "Allow Gnapika Customer App to take photos of damaged parts or computer error screens.",
+        "NSPhotoLibraryUsageDescription": "Allow Gnapika Customer App to upload photos of your computer hardware issues."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1e3a8a"
+      },
+      "package": "com.gnapika.customerapp",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.INTERNET",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow Gnapika Customer App to access your microphone to record voice notes describing your computer issue."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Gnapika Customer App to upload photos of damaged computer parts or error messages.",
+          "cameraPermission": "Allow Gnapika Customer App to take photos of computer issues."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "a621b5a8-1c6b-4dcd-8db9-8baf2cdf10b7"
+      }
+    },
+    "owner": "tejanvk"
+  }
+}

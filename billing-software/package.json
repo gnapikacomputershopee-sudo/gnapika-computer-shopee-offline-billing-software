@@ -1,0 +1,41 @@
+{
+  "name": "billing-software",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint app components lib proxy.js",
+    "test": "node tests/register.test.cjs && node tests/database.test.mjs && node --test tests/purchase-totals.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.42.0",
+    "@zxing/browser": "^0.2.1",
+    "iconv-lite": "^0.7.3",
+    "jsbarcode": "^3.11.0",
+    "lucide-react": "^1.79.0",
+    "next": "16.5.3",
+    "next-themes": "^0.4.6",
+    "pdfkit": "^0.13.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-hook-form": "^7.51.3",
+    "sonner": "^1.4.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "autoprefixer": "^10.4.19",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.3",
+    "fake-indexeddb": "6.2.9",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.4"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}

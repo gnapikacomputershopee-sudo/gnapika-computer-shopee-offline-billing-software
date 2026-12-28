@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src data:; base-uri 'none'; form-action 'none'">
+  <title>Gnapika Desk Offline</title>
+  <link rel="stylesheet" href="desk.css">
+  <script src="quote-math.js" defer></script>
+  <script src="sale-math.js" defer></script>
+  <script src="purchase-math.js" defer></script>
+  <script src="spreadsheet.js" defer></script>
+  <script src="operations.js" defer></script>
+  <script src="purchase-sheet.js" defer></script>
+  <script src="quotations.js" defer></script>
+  <script src="insights.js" defer></script>
+  <script src="bill-register.js" defer></script>
+  <script src="desk.js" defer></script>
+</head>
+<body>
+  <header id="masthead">
+    <div class="brand"><span class="emblem" aria-hidden="true">G</span><div><strong>Gnapika Desk</strong><small>Computer Shopee</small></div></div>
+    <span id="status-label">Offline workspace · Local storage</span>
+    <button type="button" id="backup">Local backup</button>
+    <button type="button" id="cloud-backup">Cloud backup</button>
+    <button type="button" id="website">Website</button>
+    <button type="button" id="change-password">Password</button>
+    <button type="button" id="lock-desk">Lock</button>
+  </header>
+  <div id="shell">
+    <nav id="workspace-nav" aria-label="Workspace">
+      <div class="workspace-nav-content">
+        <button type="button" class="workspace-home" data-page="dashboard" aria-current="page">Dashboard<kbd>F5</kbd></button>
+        <div class="workspace-group" role="group" aria-labelledby="nav-sales">
+          <h2 id="nav-sales">Sales</h2>
+          <button type="button" data-page="sale">Sales entry<kbd>F2</kbd></button>
+          <button type="button" data-page="register">Sales register<kbd>F3</kbd></button>
+          <button type="button" data-page="d-bills">D-Bill</button>
+          <button type="button" data-page="quotations">Quotations<kbd>F12</kbd></button>
+        </div>
+        <div class="workspace-group" role="group" aria-labelledby="nav-operations">
+          <h2 id="nav-operations">Operations</h2>
+          <button type="button" data-page="products">Products &amp; stock<kbd>F4</kbd></button>
+          <button type="button" data-page="purchases">Purchases</button>
+          <button type="button" data-page="purchase-register">Purchase bills</button>
+          <button type="button" data-page="repairs">Repairs<kbd>F11</kbd></button>
+        </div>
+        <div class="workspace-group" role="group" aria-labelledby="nav-directory">
+          <h2 id="nav-directory">Directory</h2>
+          <button type="button" data-page="customers">Customers</button>
+          <button type="button" data-page="organizations">Organizations</button>
+          <button type="button" data-page="staff">Staff &amp; attendance<kbd>F7</kbd></button>
+        </div>
+        <div class="workspace-group" role="group" aria-labelledby="nav-finance">
+          <h2 id="nav-finance">Finance</h2>
+          <button type="button" data-page="accounts">Accounts<kbd>F6</kbd></button>
+          <button type="button" data-page="expenses">Daily expenses<kbd>F10</kbd></button>
+          <button type="button" data-page="online">Shop records</button>
+        </div>
+        <button type="button" class="workspace-shortcuts" id="shortcuts">Shortcuts<kbd>F1</kbd></button>
+      </div>
+    </nav>
+    <main>
+      <p id="notice" role="status" hidden></p>
+      <section id="sale" hidden>
+        <header class="page-heading counter-heading">
+          <h1 id="counter-title">Sales counter</h1>
+          <div class="actions">
+            <button type="button" id="counter-d-bill-register" data-page="d-bills" hidden>Saved D-Bills</button>
+            <button type="button" id="counter-customer">Customer <kbd>F2</kbd></button>
+            <button type="button" id="counter-product">Find item <kbd>F9</kbd></button>
+            <button type="button" id="counter-payment">Payment <kbd>Alt+P</kbd></button>
+            <button type="button" id="clear">Clear bill</button>
+          </div>
+        </header>
+        <form id="sale-form">
+          <div class="counter-header">
+            <fieldset class="entry fields customer-fields">
+              <legend>Customer</legend>
+              <label>Phone<input name="phone" type="tel" maxlength="40" autocomplete="off" placeholder="Search by phone number"></label>
+              <label>Customer name<input name="customer" required maxlength="150" value="Walk-in customer" autocomplete="off"></label>
+              <label>Alternate phone<input name="altPhone" type="tel" maxlength="40" autocomplete="off"></label>
+              <label>Email<input name="email" type="email" maxlength="160" autocomplete="off"></label>
+              <label>GSTIN<input name="gstin" maxlength="30" autocomplete="off"></label>
+              <label>Billing address<input name="address" maxlength="500"></label>
+              <div class="customer-tools"><span id="customer-status" role="status">Walk-in</span><button type="button" id="new-bill-customer">New customer</button></div>
+              <div id="customer-matches" role="listbox" aria-label="Saved customers" hidden></div>
+            </fieldset>
+            <fieldset class="entry fields counter-invoice">
+              <legend id="counter-document-type">Invoice</legend>
+              <label>Date<input name="date" type="date" required></label>
+              <label>Reference (optional)<input name="billReference" maxlength="80" placeholder="Order or job number"></label>
+              <label id="counter-tax-mode">Tax<select name="taxMode"><option value="local">CGST + SGST</option><option value="igst">IGST</option></select></label>
+              <label id="supply-state" hidden>Place of supply / State<input name="supplyState" maxlength="100"></label>
+              <label id="supply-code" hidden>State code<input name="supplyCode" maxlength="2" inputmode="numeric" pattern="[0-9]{2}"></label>
+            </fieldset>
+          </div>
+          <div class="counter-middle">
+            <section class="entry counter-items" aria-label="Invoice items">
+              <div class="table-wrap counter-grid spreadsheet-grid">
+                <table data-sheet="sale"><thead><tr><th scope="col">#</th><th scope="col">Item / service</th><th scope="col">Serial number</th><th scope="col">Qty</th><th scope="col">Rate ₹</th><th scope="col">Disc. ₹</th><th scope="col" id="counter-gst-heading">GST %</th><th scope="col">Amount ₹</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                  <tbody id="cart"></tbody>
+                </table>
+              </div>
+              <div class="counter-entry">
+                <div class="search-wrap">
+                  <label><span class="sr-only">Find next item</span><input id="lookup" placeholder="Scan barcode or serial, or search by item name or code" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="matches" aria-expanded="false"></label>
+                  <div id="matches" role="listbox" aria-label="Matching products" hidden></div>
+                </div>
+                <button id="line" type="button">Add service / manual line</button>
+              </div>
+            </section>
+            <aside class="entry tax-breakdown" id="counter-tax-panel" aria-label="GST breakdown">
+              <h2>Tax breakdown</h2>
+              <table><thead><tr><th scope="col">Rate</th><th scope="col">Taxable ₹</th><th scope="col">GST ₹</th></tr></thead><tbody id="sale-tax-rows"></tbody></table>
+              <dl><div><dt id="counter-tax-first-label">CGST</dt><dd id="counter-tax-first">₹0.00</dd></div>
+                <div id="counter-tax-second-row"><dt>SGST</dt><dd id="counter-tax-second">₹0.00</dd></div></dl>
+            </aside>
+          </div>
+          <section class="entry counter-checkout" aria-label="Payment and invoice totals">
+            <div class="counter-payment-fields" id="counter-payment-fields">
+              <label>Payment<select name="terms"><option value="full">Full payment</option><option value="part">Part payment</option><option value="credit">Credit sale</option></select></label>
+              <label id="sale-method">Method<select name="method"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank transfer</option></select></label>
+              <label id="paid-field" hidden>Amount received ₹<input name="paid" type="number" min="0" step="0.01"></label>
+            </div>
+            <dl>
+              <div><dt>Items / units</dt><dd id="bill-units">0 / 0</dd></div>
+              <div><dt id="counter-subtotal-label">Taxable amount</dt><dd id="subtotal">₹0.00</dd></div>
+              <div id="counter-gst-total"><dt>GST</dt><dd id="tax">₹0.00</dd></div>
+              <div id="counter-due-total"><dt>Amount due</dt><dd id="sale-due">₹0.00</dd></div>
+            </dl>
+            <div class="counter-total"><span id="counter-total-label">Invoice total</span><strong id="total">₹0.00</strong></div>
+            <button class="primary" type="submit" id="save-sale"> <span id="counter-save-label">Save invoice</span> <kbd>F8</kbd></button>
+          </section>
+        </form>
+      </section>
+
+      <section id="register" hidden>
+        <header class="page-heading"><h1>Sales register</h1></header>
+        <div id="sales-bill-filter"></div>
+        <div class="summary" id="sales-summary"></div>
+        <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Total ₹</th><th>Balance ₹</th><th>Actions</th></tr></thead><tbody id="invoice-rows"></tbody></table></div>
+      </section>
+
+      <section id="products" hidden>
+        <header class="page-heading"><h1>Products &amp; stock</h1><div class="actions">
+          <label>Find product<input type="search" id="product-search" placeholder="Name, code, barcode, brand or HSN"></label>
+          <button type="button" id="add-product" class="primary">New product</button>
+        </div></header>
+        <div class="table-wrap"><table><thead><tr><th>Item code</th><th>Product</th><th>Barcode</th><th>HSN</th><th>Rate ₹</th><th>GST %</th><th>Stock</th><th>Warranty</th><th>Actions</th></tr></thead><tbody id="product-rows"></tbody></table></div>
+      </section>
+
+      <section id="purchases" hidden>
+        <header class="page-heading counter-heading"><h1>Purchases</h1><div class="actions">
+          <button type="button" data-page="purchase-register">Purchase history</button>
+        </div></header>
+        <form id="purchase-form">
+          <div class="counter-header">
+            <fieldset class="entry fields purchase-supplier">
+              <legend>Supplier</legend>
+              <div class="purchase-organization">
+                <label>Supplier organization<input name="supplier" required maxlength="150" autocomplete="off"
+                  placeholder="Name, GSTIN or phone" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                  aria-controls="purchase-organizations"></label>
+                <div id="purchase-organizations" class="purchase-matches" role="listbox" hidden></div>
+                <input type="hidden" name="supplierId">
+              </div>
+              <label>GSTIN<input name="gstin" maxlength="15"></label>
+              <label>Phone<input name="phone" type="tel" maxlength="40"></label>
+              <label>Address<input name="address" maxlength="500"></label>
+            </fieldset>
+            <fieldset class="entry fields purchase-document">
+              <legend>Supplier bill</legend>
+              <label>Invoice number<input name="reference" required maxlength="80"></label>
+              <label>Invoice date<input name="date" type="date" required></label>
+            </fieldset>
+          </div>
+          <section class="entry counter-items" aria-label="Purchased items">
+            <div class="table-wrap counter-grid spreadsheet-grid purchase-grid">
+              <table data-sheet="purchase"><thead>
+                <tr><th scope="col">#</th><th scope="col">Product</th><th scope="col">Serial numbers</th><th scope="col">Qty</th><th scope="col">Rate ₹</th><th scope="col">HSN</th><th scope="col">CGST %</th><th scope="col">SGST %</th><th scope="col">IGST %</th><th scope="col">Amount ₹</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+              </thead><tbody id="purchase-sheet-rows"></tbody></table>
+              <div class="purchase-grid-fill" aria-hidden="true"></div>
+            </div>
+            <div class="entry-footer">
+              <button type="button" id="purchase-add-row">Add row</button>
+              <button type="button" id="purchase-clear">Clear bill</button>
+            </div>
+          </section>
+          <section class="entry counter-checkout purchase-checkout" aria-label="Purchase totals and payment">
+            <div class="counter-payment-fields">
+              <label>Paid now ₹<input name="paid" type="number" min="0" step=".01" value="0" required></label>
+              <label>Payment method<select name="method"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank transfer</option></select></label>
+            </div>
+            <dl>
+              <div><dt>Items / units</dt><dd id="purchase-units">0 / 0</dd></div>
+              <div><dt>Taxable amount</dt><dd id="purchase-taxable">₹0.00</dd></div>
+              <div><dt>GST</dt><dd id="purchase-tax">₹0.00</dd></div>
+              <div><dt>Supplier balance</dt><dd id="purchase-due">₹0.00</dd></div>
+            </dl>
+            <div class="counter-total"><span>Bill total</span><strong id="purchase-total">₹0.00</strong></div>
+            <button class="primary" type="submit" id="save-purchase">Save purchase <kbd>F8</kbd></button>
+          </section>
+        </form>
+      </section>
+      <section id="purchase-register" hidden>
+          <header class="page-heading"><h1>Purchase bills</h1><button class="primary" type="button" data-page="purchases">New purchase</button></header>
+          <div id="purchase-bill-filter"></div>
+          <div class="summary" id="purchase-register-summary"></div>
+          <div class="table-wrap"><table><thead><tr><th>Date</th><th>Supplier invoice</th><th>Supplier</th><th>Total ₹</th><th>Balance ₹</th><th>Actions</th></tr></thead><tbody id="purchase-rows"></tbody></table></div>
+          <details class="legacy-receipts" id="purchase-earlier">
+            <summary>Earlier stock receipts</summary>
+            <div class="table-wrap"><table><thead><tr><th>Date</th><th>Supplier reference</th><th>Supplier</th><th>Product</th><th>Qty</th><th>Unit cost ₹</th></tr></thead><tbody id="receipt-rows"></tbody></table></div>
+          </details>
+      </section>
+
+      <section id="d-bills" hidden>
+        <header class="page-heading"><h1>D-Bill</h1><button class="primary" type="button" id="new-d-bill">New D-Bill</button></header>
+        <div id="d-bill-register">
+          <h2 class="subheading">Saved D-Bills</h2>
+          <div id="d-bill-filter"></div>
+          <div class="table-wrap"><table><thead><tr><th>D-Bill number</th><th>Date</th><th>Customer</th><th>Reference</th><th>Total</th><th>Actions</th></tr></thead>
+            <tbody id="d-bill-rows"></tbody></table></div>
+        </div>
+      </section>
+
+      <section id="online" hidden>
+        <header class="page-heading"><div><h1>Shop records</h1><p id="online-status" role="status"></p></div>
+          <div class="actions"><button type="button" id="online-pair">Cloud pairing</button></div>
+        </header>
+        <div class="bill-filters">
+          <label>Search<input type="search" id="online-search" placeholder="Name, number or details"></label>
+          <label>Record type<select id="online-kind"><option value="">All types</option></select></label>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>Type</th><th>Record</th><th>Source</th><th>Updated</th><th></th></tr></thead>
+          <tbody id="online-rows"></tbody></table></div>
+        <div class="actions">
+          <button type="button" id="online-previous" disabled>Previous</button>
+          <button type="button" id="online-next" disabled>Next</button>
+        </div>
+      </section>
+      <section id="accounts" hidden>
+        <header class="page-heading"><h1>Accounts</h1><button type="button" id="new-voucher" class="primary">New voucher</button></header>
+        <details><summary>Shared vouchers</summary>
+          <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Narration</th><th>Amount</th><th></th></tr></thead>
+          <tbody id="shared-voucher-rows"></tbody></table></div>
+        </details>
+        <div class="fields ledger-fields"><label>From<input type="date" id="from"></label><label>Through<input type="date" id="through"></label><label>Account<select id="account-filter"><option value="">All accounts</option></select></label></div>
+        <h2>Trial balance</h2>
+        <div class="table-wrap"><table><thead><tr><th>Account</th><th>Opening ₹</th><th>Debit ₹</th><th>Credit ₹</th><th>Closing ₹</th></tr></thead><tbody id="balances"></tbody></table></div>
+        <h2>Day book</h2>
+        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Voucher</th><th>Reference</th><th>Narration</th><th>Debit</th><th>Credit</th><th>Amount ₹</th></tr></thead><tbody id="ledger-rows"></tbody></table></div>
+        <div class="entry-footer actions">
+          <button type="button" id="ledger-previous">Previous</button>
+          <span id="ledger-position" aria-live="polite"></span>
+          <button type="button" id="ledger-next">Next</button>
+        </div>
+      </section>
+      <section id="dashboard" class="insights-page">
+        <header class="page-heading insights-heading">
+          <div><h1>Dashboard</h1><p id="dashboard-today"></p></div>
+        </header>
+        <form id="dashboard-filter" class="dashboard-filter">
+          <div class="dashboard-presets" role="group" aria-label="Dashboard date range">
+            <button type="button" data-sales-days="1" aria-pressed="false">Today</button>
+            <button type="button" data-sales-days="7" aria-pressed="true">Last 7 days</button>
+            <button type="button" data-sales-days="month" aria-pressed="false">This month</button>
+          </div>
+          <div class="dashboard-dates">
+            <label>From<input type="date" id="dashboard-from" required></label>
+            <label>Through<input type="date" id="dashboard-through" required></label>
+            <button type="submit" class="primary">Apply</button>
+          </div>
+        </form>
+        <p id="dashboard-error" role="alert" hidden></p>
+        <div id="dashboard-data" aria-busy="true">
+          <div id="dashboard-summary" class="insight-cards"></div>
+          <div class="dashboard-charts">
+            <div class="insight-panel trend-panel">
+              <header><h2>Cash flow</h2><span id="dashboard-period"></span></header>
+              <div class="chart-legend"><span>Money in</span><span>Money out</span></div>
+              <div class="trend-scroll"><div id="dashboard-trend" class="trend-chart" aria-label="Money in and money out by period"></div></div>
+              <p id="dashboard-point" class="chart-readout" aria-live="polite"></p>
+            </div>
+            <div class="insight-panel">
+              <header><h2>Cash flow breakdown</h2></header>
+              <div id="dashboard-payments" class="payment-chart"></div>
+            </div>
+          </div>
+          <div class="insight-panel">
+            <header><h2>Recent invoices in range</h2><span id="dashboard-invoice-count"></span></header>
+            <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Amount</th><th>Due</th></tr></thead><tbody id="dashboard-sales"></tbody></table></div>
+          </div>
+        </div>
+      </section>
+      <section id="staff" hidden><header class="page-heading"><h1>Staff &amp; attendance</h1><div class="actions"><button type="button" id="new-staff">Add staff</button><button type="button" id="attendance-entry" class="primary">Mark attendance</button></div></header>
+        <div id="staff-summary" class="summary"></div>
+        <div class="table-wrap"><table><thead><tr><th>Staff member</th><th>Role</th><th>Phone</th><th>Actions</th></tr></thead><tbody id="staff-rows"></tbody></table></div>
+        <h2 class="subheading">Attendance register</h2>
+        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Staff member</th><th>Status</th><th>Notes</th></tr></thead><tbody id="attendance-rows"></tbody></table></div></section>
+      <section id="expenses" hidden><header class="page-heading"><h1>Daily expenses</h1><button type="button" id="new-expense" class="primary">Record expense</button></header><div id="expense-summary" class="summary"></div>
+        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Category</th><th>Reason</th><th>Method</th><th>Amount</th></tr></thead><tbody id="expense-rows"></tbody></table></div></section>
+      <section id="customers" hidden>
+        <div id="customer-directory">
+          <header class="page-heading"><h1>Customers</h1><div class="actions">
+            <label>Search customers<input type="search" id="customer-search" placeholder="Name, phone, email or GSTIN"></label>
+            <button type="button" id="new-customer" class="primary">New customer</button>
+          </div></header>
+          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Alternate phone</th><th>Email</th><th>GSTIN</th><th>Address</th><th>Actions</th></tr></thead><tbody id="customers-rows"></tbody></table></div>
+        </div>
+        <div id="customer-profile" class="insights-page" hidden>
+          <header class="customer-profile-header">
+            <button type="button" id="customer-back">← All customers</button>
+            <div class="page-heading insights-heading">
+              <div><h1 id="profile-name" tabindex="-1"></h1><p id="profile-company"></p></div>
+              <div id="profile-actions" class="actions"></div>
+            </div>
+            <dl id="profile-contact"></dl>
+          </header>
+          <div id="profile-summary" class="insight-cards"></div>
+          <div class="insight-panel">
+            <header><h2>Sales &amp; invoices</h2></header>
+            <div id="customer-bill-filter"></div>
+            <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Total</th><th>Paid</th><th>Due</th></tr></thead><tbody id="profile-invoices"></tbody></table></div>
+          </div>
+          <div class="insight-panel">
+            <header><h2>D-Bills</h2></header>
+            <div id="customer-d-bill-filter"></div>
+            <div class="table-wrap"><table><thead><tr><th>D-Bill number</th><th>Date</th><th>Reference</th><th>Total</th></tr></thead><tbody id="profile-d-bills"></tbody></table></div>
+          </div>
+          <div class="insight-panel">
+            <header><h2>Service jobs</h2></header>
+            <div class="table-wrap"><table><thead><tr><th>Intake slip</th><th>Date</th><th>Service &amp; device</th><th>Status</th><th>Invoice</th></tr></thead><tbody id="profile-services"></tbody></table></div>
+          </div>
+        </div>
+      </section>
+      <section id="organizations" hidden>
+        <div id="organization-directory">
+          <header class="page-heading">
+            <h1>Organizations</h1>
+            <label>Search organizations<input type="search" id="organization-search" placeholder="Name, GSTIN or phone"></label>
+          </header>
+          <div class="table-wrap"><table><thead><tr><th>Organization</th><th>GSTIN</th><th>Phone</th><th>Address</th></tr></thead><tbody id="organization-rows"></tbody></table></div>
+        </div>
+        <div id="organization-profile" class="insights-page" hidden>
+          <header class="customer-profile-header">
+            <button type="button" id="organization-back">← All organizations</button>
+            <div class="page-heading insights-heading"><h1 id="organization-name" tabindex="-1"></h1></div>
+            <dl class="profile-contact" id="organization-contact"></dl>
+          </header>
+          <div class="insight-cards" id="organization-summary"></div>
+          <div class="insight-panel">
+            <header><h2>Purchase bills</h2></header>
+            <div id="organization-bill-filter"></div>
+            <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Total</th><th>Paid</th><th>Due</th><th>Actions</th></tr></thead><tbody id="organization-bills"></tbody></table></div>
+          </div>
+          <div class="insight-panel">
+            <header><h2>Supplier payments</h2></header>
+            <div class="table-wrap"><table><thead><tr><th>Date</th><th>Invoice</th><th>Method</th><th>Amount</th></tr></thead><tbody id="organization-payments"></tbody></table></div>
+          </div>
+        </div>
+      </section>
+      <section id="repairs" hidden><header class="page-heading"><h1>Service jobs</h1><div class="actions">
+        <label>Find a job<input id="service-search" type="search" placeholder="Reference, customer, phone or serial"></label>
+        <label>Status<select id="service-status-filter"><option value="">All statuses</option></select></label>
+        <button type="button" data-new="repairs" class="primary">New job</button>
+        </div></header>
+        <div id="service-summary" class="summary"></div>
+        <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Customer</th><th>Phone</th><th>Device / Issue</th><th>Date</th><th>Status</th><th>Estimate</th><th>Actions</th></tr></thead><tbody id="repairs-rows"></tbody></table></div></section>
+      <section id="quotations" hidden>
+        <header class="page-heading"><h1>Quotations</h1><div class="actions">
+          <label>Find quotation<input id="quotation-search" type="search" placeholder="Reference, buyer, project or item" maxlength="160"></label>
+          <button type="button" id="new-quotation" class="primary">New quotation</button>
+        </div></header>
+        <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Project</th><th>Buyer</th><th>Date</th><th>Status</th><th>Amount</th><th>Actions</th></tr></thead><tbody id="quotations-rows"></tbody></table></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="dialog"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button type="button" id="close-dialog">Close</button></header><div id="dialog-fields"></div><p id="dialog-error" role="alert" hidden></p><footer id="dialog-actions"></footer></form></dialog>
+  <div id="print-view"></div>
+  <footer id="footer"><span>Gnapika Computer Shopee</span><span>F1 Shortcuts · Tab moves across item grids · F8 Save</span></footer>
+</body>
+</html>

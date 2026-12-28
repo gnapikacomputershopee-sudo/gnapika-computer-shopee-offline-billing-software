@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Gnapika Desk Offline</title>
+  <link rel="stylesheet" href="desk.css">
+  <script defer src="unlock.js"></script>
+</head>
+<body class="lock-screen">
+  <main class="lock-card">
+    <div class="brand"><span class="emblem" aria-hidden="true">G</span><strong>Gnapika Desk Offline</strong></div>
+    <h1 id="lock-title">Unlock the desk</h1>
+    <p id="lock-description">Enter your local app password.</p>
+    <form id="unlock-form" hidden>
+      <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password" autofocus></label>
+      <label id="confirmation-field" hidden>Confirm password<input name="confirmation" type="password" maxlength="128" autocomplete="new-password"></label>
+      <button type="submit" id="unlock-button" class="primary">Unlock</button>
+    </form>
+    <p id="lock-error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

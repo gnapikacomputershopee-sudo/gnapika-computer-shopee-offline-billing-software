@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173a31">
+  <title>Gnapika Computer Shopee · Sales Desk</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="identity"><span class="mark" aria-hidden="true">G</span><span>Gnapika Computer Shopee<small>Sales desk</small></span></div>
+    <p id="connection" class="connection" role="status">Opening workspace…</p>
+  </header>
+  <main>
+    <section class="intro">
+      <div><h1>Sales dashboard</h1><p id="today"></p></div>
+      <button id="new-invoice" class="primary" type="button">+ New invoice</button>
+    </section>
+    <section class="metrics" aria-label="Sales summary">
+      <article><h2>Today's sales</h2><strong id="sales">₹0.00</strong><p id="bill-count">0 invoices</p></article>
+      <article><h2>Outstanding payments</h2><strong id="outstanding">₹0.00</strong><p>Across saved invoices</p></article>
+      <article><h2>Pending sync</h2><strong id="pending">0</strong><p id="last-sync">Checking connection</p></article>
+    </section>
+    <section class="panel" aria-labelledby="register-heading">
+      <header class="panel-heading"><h2 id="register-heading">Sales register</h2><label class="search"><span>Search invoices</span><input type="search" id="search" placeholder="Invoice, customer or serial"></label></header>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Invoice</th><th scope="col">Customer</th><th scope="col">Date</th><th scope="col">Payment</th><th scope="col">Sync</th><th scope="col" class="numeric">Total</th></tr></thead>
+          <tbody id="register"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="empty" hidden></p>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-heading">
+    <form id="invoice-form">
+      <header class="dialog-heading"><h2 id="editor-heading">New invoice</h2><button class="icon" id="close-editor" type="button" aria-label="Close invoice editor">×</button></header>
+      <div class="dialog-body">
+        <div class="fields">
+          <label>Customer<input name="customer" placeholder="Walk-in customer" maxlength="120" required></label>
+          <label>Date<input type="date" name="date" required></label>
+          <label>Payment<select name="payment"><option>Paid</option><option>Unpaid</option></select></label>
+        </div>
+        <div id="items"></div>
+        <button class="secondary" id="add-item" type="button">+ Add item</button>
+        <p id="form-error" class="error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-footer"><div><small>Invoice total</small><strong id="total">₹0.00</strong></div><button id="save" class="primary" type="submit">Save invoice</button></footer>
+    </form>
+  </dialog>
+  <dialog id="preview" aria-labelledby="preview-heading">
+    <header class="dialog-heading"><h2 id="preview-heading">Invoice details</h2><button id="close-preview" class="icon" type="button" aria-label="Close invoice details">×</button></header>
+    <div id="preview-content" class="dialog-body"></div>
+    <footer class="dialog-footer"><button id="print" class="primary" type="button">Print invoice</button></footer>
+  </dialog>
+  <div id="print-sheet"></div>
+  <template id="line-template">
+    <fieldset>
+      <legend>Line item</legend>
+      <div class="line">
+        <label class="product">Product or service<input name="description" maxlength="120" required></label>
+        <label class="serial">Serial number<input name="serial" maxlength="80"></label>
+        <label>Qty<input name="quantity" type="number" min="1" max="10000" step="1" value="1" required></label>
+        <label>Unit price (₹)<input name="price" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" required></label>
+        <label>Tax (%)<input name="tax" type="number" min="0" max="100" step="0.01" value="0" inputmode="decimal" required></label>
+        <button class="icon remove" type="button" aria-label="Remove line item">×</button>
+      </div>
+    </fieldset>
+  </template>
+</body>
+</html>
