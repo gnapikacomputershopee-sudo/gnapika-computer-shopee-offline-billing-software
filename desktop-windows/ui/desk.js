@@ -876,14 +876,31 @@ function productDialog(product) {
 function addStockDialog(product) {
   const date = dateToday()
   const quantity = field('Change in units','quantity',{type:'number',min:-10000,max:10000,step:1,required:true})
+  const qtyInput = quantity.querySelector('input')
   const serialsField = operationNotes('Serial numbers (optional, one per line)','serials','',50000)
+  const serialsLabel = serialsField.firstChild
   const serialsArea = serialsField.querySelector('textarea')
-  serialsArea.placeholder = 'Optional: scan or enter one serial per unit adjusted'
+  serialsArea.placeholder = 'Optional: scan or enter one serial per line (units update automatically)'
+  let manualQty = ''
+  serialsArea.addEventListener('input',()=>{
+    const count = serialsArea.value.split(/[\r\n,]+/).map(v=>v.trim()).filter(Boolean).length
+    if (count > 0) {
+      if (!qtyInput.readOnly) manualQty = qtyInput.value
+      const sign = Number(manualQty) < 0 ? -1 : 1
+      qtyInput.value = String(sign * count)
+      qtyInput.readOnly = true
+      serialsLabel.textContent = `Serial numbers (${count} scanned → ${sign > 0 ? '+' : ''}${sign * count} units)`
+    } else {
+      qtyInput.readOnly = false
+      qtyInput.value = manualQty
+      serialsLabel.textContent = 'Serial numbers (optional, one per line)'
+    }
+  })
   openForm('Adjust stock · '+product.name,[
     quantity,
     serialsField,
     element('p','Shared stock · '+product.stock),
-    element('p','Use a positive number to add units or a negative number to remove units. If entering serial numbers, match the unit count.'),
+    element('p','Use a positive number to add units or a negative number to remove units. Scanning serial numbers automatically sets the unit count (type a negative number first to remove).'),
   ],async input=>{
     const serials = (input.serials || '').split(/[\r\n,]+/).map(v=>v.trim()).filter(Boolean)
     const updated = await api('addStock',{productId:product.id,date,quantity:Number(input.quantity),serials,requestId:input.requestId})
