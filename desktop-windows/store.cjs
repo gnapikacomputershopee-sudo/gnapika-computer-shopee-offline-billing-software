@@ -358,9 +358,45 @@ function openStore(path) {
       const date = isoDate(input.date)
       const quantity = integer(input.quantity,'Quantity',-10_000,10_000)
       if (!quantity) throw Error('Quantity must be positive or negative.')
+      const rawSerials = Array.isArray(input.serials) ? input.serials : []
+      const serials = []
+      const seen = new Set()
+      for (const value of rawSerials) {
+        const cleaned = text(value,'Serial number',100,true)
+        if (!cleaned) continue
+        const key = cleaned.toUpperCase()
+        if (seen.has(key)) throw Error(`Serial number ${cleaned} is entered more than once.`)
+        seen.add(key)
+        serials.push(cleaned)
+      }
+      if (serials.length && serials.length !== Math.abs(quantity)) {
+        throw Error('Enter one serial number per unit adjusted, or leave serial numbers empty.')
+      }
       return transaction(()=>events.once('addStock',input,()=>{
-        if (quantity<0 && purchases.availableSerialCount(productId)>0) {
-          throw Error('This item has serialised units. Use its serial stock workflow to remove tracked units.')
+        const existing = query('SELECT stock FROM products WHERE id=?').get(productId)
+        if (!existing) throw new Error('Product not found.')
+        const availableCount = purchases.availableSerialCount(productId)
+        if (quantity<0 && serials.length===0 && existing.stock + quantity < availableCount) {
+          throw Error('This item has serialised units. Enter the serial numbers to remove, or remove unassigned units.')
+        }
+        if (quantity>0 && serials.length>0) {
+          const check = query('SELECT serial FROM stock_serials WHERE serial=?')
+          const insert = query('INSERT INTO stock_serials(serial,product_id,purchase_id,sale_id) VALUES (?,?,NULL,NULL)')
+          for (const serial of serials) {
+            if (check.get(serial)) throw Error(`Serial number ${serial} already exists.`)
+            insert.run(serial,productId)
+          }
+        }
+        if (quantity<0 && serials.length>0) {
+          const check = query('SELECT serial,product_id,sale_id FROM stock_serials WHERE serial=?')
+          const remove = query('DELETE FROM stock_serials WHERE serial=? AND product_id=? AND sale_id IS NULL')
+          for (const serial of serials) {
+            const row = check.get(serial)
+            if (!row) throw Error(`Serial number ${serial} was not found in available stock.`)
+            if (row.product_id !== productId) throw Error(`Serial number ${serial} belongs to another product.`)
+            if (row.sale_id) throw Error(`Serial number ${serial} has already been sold.`)
+            remove.run(serial,productId)
+          }
         }
         return addManualStock(productId,date,quantity)
       }))

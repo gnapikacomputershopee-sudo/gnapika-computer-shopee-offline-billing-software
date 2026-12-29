@@ -220,7 +220,12 @@ function makeOnlineSync(folder,getDevice,changed,request=fetch,salesStore) {
       if (!device || typeof id!=='string') return
       const saved=invoiceDetail.get(device.device,id)
       if (!saved) return
-      return {record:JSON.parse(saved.payload),payments:invoicePayments.all(device.device,id).map(row=>JSON.parse(row.payload))}
+      const record=JSON.parse(saved.payload)
+      const buyerRow=record.customer_id
+        ? db.prepare("SELECT payload FROM records WHERE device=? AND kind='customers' AND id=?").get(device.device,record.customer_id)
+        : undefined
+      const customer=(buyerRow && JSON.parse(buyerRow.payload)) || record.invoice_snapshot?.customer || {}
+      return {record,customer,payments:invoicePayments.all(device.device,id).map(row=>JSON.parse(row.payload))}
     },
     list(kind='',filter='') {
       const device=getDevice()

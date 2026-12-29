@@ -129,11 +129,18 @@ function setPurchaseProduct(row,product) {
     purchaseControl(row,'cgst').value=half/100
     purchaseControl(row,'sgst').value=(product.tax-half)/100
     purchaseControl(row,'igst').value=0
+    const saleRateControl = purchaseControl(row,'saleRate')
+    if (saleRateControl) {
+      saleRateControl.value = product.price != null ? product.price/100 : ''
+      saleRateControl.placeholder = 'Optional'
+    }
     info.textContent=product.sku
     info.title=product.sku
     hsn.placeholder=product.hsn ? '' : 'HSN'
   } else {
     row.dataset.newProduct='true'
+    const saleRateControl = purchaseControl(row,'saleRate')
+    if (saleRateControl) saleRateControl.placeholder = 'Optional'
     info.textContent='New product · Enter rate, HSN and GST'
     info.removeAttribute('title')
     hsn.placeholder='Required'
@@ -291,6 +298,7 @@ function appendPurchaseRow(focusColumn) {
   const fields=[
     serials,purchaseCell('quantity','Quantity',index,{type:'number',min:1,max:10000,step:1,value:1}),
     purchaseCell('unitCost','Purchase rate',index,{type:'number',min:0,max:1000000,step:.01}),
+    purchaseCell('saleRate','Sale rate',index,{type:'number',min:0,max:1000000,step:.01}),
     purchaseCell('hsn','HSN',index,{maxLength:8}),
     purchaseCell('cgst','CGST percent',index,fraction),purchaseCell('sgst','SGST percent',index,fraction),
     purchaseCell('igst','IGST percent',index,fraction),
@@ -316,12 +324,14 @@ function appendPurchaseRow(focusColumn) {
 
 function purchaseRow(row) {
   const raw=Object.fromEntries([...row.querySelectorAll('[data-sheet-cell]')].map(control=>[control.dataset.sheetCell,control.value.trim()]))
-  if (!raw.product && !raw.hsn && !raw.unitCost && !raw.serials &&
+  if (!raw.product && !raw.hsn && !raw.unitCost && !raw.saleRate && !raw.serials &&
       raw.quantity==='1' && raw.cgst==='0' && raw.sgst==='0' && raw.igst==='0') return undefined
   const serials=purchaseSerials(raw.serials)
   return {
     productId:row.dataset.productId,newProduct:row.dataset.newProduct==='true',name:raw.product,hsn:raw.hsn,
-    quantity:serials.length || Number(raw.quantity),unitCost:raw.unitCost==='' ? undefined : minor(raw.unitCost),
+    quantity:serials.length || Number(raw.quantity),
+    unitCost:raw.unitCost==='' ? undefined : minor(raw.unitCost),
+    saleRate:raw.saleRate==='' ? undefined : minor(raw.saleRate),
     cgst:minor(raw.cgst),sgst:minor(raw.sgst),igst:minor(raw.igst),serials,
   }
 }
@@ -335,6 +345,9 @@ function purchaseLineError(line) {
   }
   if (!Number.isSafeInteger(line.unitCost) || line.unitCost<0 || line.unitCost>100000000) {
     return ['unitCost','Enter a valid purchase rate.']
+  }
+  if (line.saleRate!==undefined && (!Number.isSafeInteger(line.saleRate) || line.saleRate<0 || line.saleRate>100000000)) {
+    return ['saleRate','Enter a valid sale rate.']
   }
   if ([line.cgst,line.sgst,line.igst].some(rate=>!Number.isSafeInteger(rate) || rate<0) ||
     (line.igst && (line.cgst || line.sgst)) || line.cgst+line.sgst+line.igst>10000) {

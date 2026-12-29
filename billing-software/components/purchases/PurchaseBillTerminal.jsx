@@ -29,6 +29,7 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
     const [hsnCode, setHsnCode] = useState('');
     const [quantity, setQuantity] = useState(1);
     const [rate, setRate] = useState(0);
+    const [saleRate, setSaleRate] = useState('');
     const [cgstRate, setCgstRate] = useState(9);
     const [sgstRate, setSgstRate] = useState(9);
     const [igstRate, setIgstRate] = useState(0);
@@ -177,6 +178,12 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
                     setRate(val);
             }
         }
+        if (p.catalog_details?.price != null && Number.isFinite(Number(p.catalog_details.price))) {
+            setSaleRate(String(Number(p.catalog_details.price) / 100));
+        }
+        else {
+            setSaleRate('');
+        }
     };
     // Focus Barcode Scanner Panel and keep cursor active
     const focusScanner = () => {
@@ -260,12 +267,16 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
             if (!proceed) return;
             lineQuantity = scannedSerials.length;
         }
+        const parsedSaleRate = saleRate.trim() !== '' && Number.isFinite(Number(saleRate)) && Number(saleRate) >= 0
+            ? Number(saleRate)
+            : undefined;
         const newItem = {
             product_id: activeProductId || undefined,
             product_name: productName.trim(),
             hsn_code: hsnCode.trim(),
             quantity: lineQuantity,
             rate,
+            ...(parsedSaleRate !== undefined ? { sale_rate: parsedSaleRate } : {}),
             cgst_rate: igstRate > 0 ? 0 : cgstRate,
             sgst_rate: igstRate > 0 ? 0 : sgstRate,
             igst_rate: igstRate,
@@ -280,6 +291,7 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
         setHsnCode('');
         setQuantity(1);
         setRate(0);
+        setSaleRate('');
         setCgstRate(9);
         setSgstRate(9);
         setIgstRate(0);
@@ -364,6 +376,7 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
         setHsnCode('');
         setQuantity(1);
         setRate(0);
+        setSaleRate('');
         setScannedSerials([]);
     };
     // If purchase is saved, render full Invoice view with print option!
@@ -588,9 +601,17 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
               {/* Rate */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Rate (₹) <span className="text-rose-500">*</span>
+                  Purchase Rate (₹) <span className="text-rose-500">*</span>
                 </label>
                 <input type="number" step="0.01" min="0" value={rate || ''} onChange={(e) => setRate(parseFloat(e.target.value) || 0)} placeholder="0.00" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-primary focus:outline-hidden font-semibold"/>
+              </div>
+
+              {/* Optional Sale Rate */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Sale Rate (₹) <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+                </label>
+                <input type="number" step="0.01" min="0" value={saleRate} onChange={(e) => setSaleRate(e.target.value)} placeholder="Pre-fills billing rate" className="w-full px-3 py-2 text-sm bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/70 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-hidden font-semibold"/>
               </div>
 
               {/* Gross (Auto-calculated: Qty * Rate) */}
@@ -713,6 +734,9 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
                           <td className="py-2.5 px-2 text-center text-slate-400">{idx + 1}</td>
                           <td className="py-2.5 px-2 font-medium text-slate-900 dark:text-white">
                             <div>{it.product_name}</div>
+                            {it.sale_rate != null && (<div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono mt-0.5">
+                                Sale rate: ₹{Number(it.sale_rate).toFixed(2)}
+                              </div>)}
                             {it.serial_numbers.length > 0 && (<div className="text-[10px] text-slate-400 font-mono flex items-center gap-1 mt-0.5">
                                 <Barcode className="w-3 h-3 text-primary"/>
                                 <span>{it.serial_numbers.length} serials attached</span>

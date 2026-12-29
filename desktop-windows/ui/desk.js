@@ -751,16 +751,23 @@ function displayRegister() {
     element('span','Payments due '+money(balance)),element('span','Bills '+selected.length))
   rows('invoice-rows', selected, item => {
     const actions = element('div', undefined, 'actions')
-    actions.append(button(item.website ? 'View' : 'View / print', async () => {
+    actions.append(button('View / print', async () => {
       try {
         if (item.website) {
-          const detail=await window.desk.onlineInvoice(item.id)
-          if (detail) showOnlineRecord('Website invoice',item.number,detail.record,detail.payments)
+          await viewPaper(item.id,'website-invoice',item.number,'Invoice')
         } else {
           await viewInvoice(await api('invoice', item.id))
         }
       } catch (error) { notify(errorText(error)) }
     }))
+    if (item.website) {
+      actions.append(button('Details', async () => {
+        try {
+          const detail=await window.desk.onlineInvoice(item.id)
+          if (detail) showOnlineRecord('Website invoice',item.number,detail.record,detail.payments)
+        } catch (error) { notify(errorText(error)) }
+      }))
+    }
     if (item.due && !item.website) actions.append(button('Collect', () => collectPayment(item)))
     return [item.website ? item.number+' · Website' : item.number,item.date,customerLink(item.customer,item.customerId),money(item.total),money(item.due),actions]
   }, 6, 'No matching invoices.')
@@ -871,8 +878,17 @@ function productDialog(product) {
 function addStockDialog(product) {
   const date = dateToday()
   const quantity = field('Change in units','quantity',{type:'number',min:-10000,max:10000,step:1,required:true})
-  openForm('Adjust stock · '+product.name,[quantity,element('p','Shared stock · '+product.stock),element('p','Use a positive number to add units or a negative number to remove units.')],async input=>{
-    const updated = await api('addStock',{productId:product.id,date,quantity:Number(input.quantity),requestId:input.requestId})
+  const serialsField = operationNotes('Serial numbers (optional, one per line)','serials','',50000)
+  const serialsArea = serialsField.querySelector('textarea')
+  serialsArea.placeholder = 'Optional: scan or enter one serial per unit adjusted'
+  openForm('Adjust stock · '+product.name,[
+    quantity,
+    serialsField,
+    element('p','Shared stock · '+product.stock),
+    element('p','Use a positive number to add units or a negative number to remove units. If entering serial numbers, match the unit count.'),
+  ],async input=>{
+    const serials = (input.serials || '').split(/[\r\n,]+/).map(v=>v.trim()).filter(Boolean)
+    const updated = await api('addStock',{productId:product.id,date,quantity:Number(input.quantity),serials,requestId:input.requestId})
     await page('products',false)
     notify(updated.name+' · Stock adjustment saved.')
   },'Save adjustment')

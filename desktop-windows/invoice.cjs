@@ -70,4 +70,30 @@ function desktopDBillHtml(bill) {
   },{documentKind:'d-bill'})
 }
 
-module.exports = { desktopInvoiceHtml,desktopServiceSlipHtml,desktopQuotationHtml,desktopDBillHtml }
+function websiteInvoiceHtml(record, customer) {
+  const snapshot = record?.invoice_snapshot || {}
+  const resolvedCustomer = customer || record?.customer || record?.customers || snapshot.customer || {}
+  const items = record?.invoice_items?.length ? record.invoice_items : (record?.items || snapshot.items || [])
+  return printableInvoiceHtml({
+    ...record,
+    invoice_number: record?.invoice_number || 'INV-000000',
+    invoice_date: record?.invoice_date || snapshot.issued_at || new Date().toISOString(),
+    customer: {
+      customer_name: resolvedCustomer.customer_name || 'Counter Customer / Walk-in',
+      phone_number: resolvedCustomer.phone_number || '-',
+      alt_phone_number: resolvedCustomer.alt_phone_number || '',
+      email: resolvedCustomer.email || '',
+      address: resolvedCustomer.address || 'Vijayawada',
+      gstin: resolvedCustomer.gstin || 'NA',
+    },
+    service_charge: record?.service_charge ?? snapshot.service_charge ?? 0,
+    service_charge_description: record?.service_charge_description || snapshot.service_charge_description || 'Service / Labor Charge',
+    payment_method: record?.payment_method || snapshot.payment_method || 'Cash',
+    amount_paid: record?.amount_paid ?? snapshot.amount_paid,
+    balance_due: record?.balance_due ?? snapshot.balance_due,
+    total_grand_amount: record?.total_grand_amount ?? record?.grand_total ?? 0,
+    items,
+  })
+}
+
+module.exports = { desktopInvoiceHtml,websiteInvoiceHtml,desktopServiceSlipHtml,desktopQuotationHtml,desktopDBillHtml }

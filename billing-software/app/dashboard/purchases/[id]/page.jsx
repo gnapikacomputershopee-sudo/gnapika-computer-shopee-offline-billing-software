@@ -80,6 +80,9 @@ async function getPurchaseInvoice(id) {
     const subtotalAmount = Number(rec.subtotal || 0) / 100;
     const taxAmount = Number(rec.tax || 0) / 100;
     const balanceDue = Math.max(0, totalAmount - paidAmount);
+    let cgstTotal = 0;
+    let sgstTotal = 0;
+    let igstTotal = 0;
     const items = lines.map((line) => {
         const rate = Number(line.unitCost || 0) / 100;
         const qty = Number(line.quantity || 1);
@@ -88,6 +91,13 @@ async function getPurchaseInvoice(id) {
         const igstRate = Number(line.igst || 0) / 100;
         const taxable = Number(line.taxable || 0) / 100;
         const lineTax = Number(line.tax || 0) / 100;
+        const cgstAmt = Math.round(((taxable * cgstRate) / 100) * 100) / 100;
+        const sgstAmt = Math.round(((taxable * sgstRate) / 100) * 100) / 100;
+        const igstAmt = Math.round(((taxable * igstRate) / 100) * 100) / 100;
+        const lineTotal = Math.round((taxable + lineTax) * 100) / 100;
+        cgstTotal += cgstAmt;
+        sgstTotal += sgstAmt;
+        igstTotal += igstAmt;
         return {
             product_id: line.productId,
             product_name: line.name || 'Item',
@@ -95,19 +105,30 @@ async function getPurchaseInvoice(id) {
             hsn_code: line.hsn || '',
             quantity: qty,
             rate,
+            ...(line.saleRate !== undefined ? { sale_rate: Number(line.saleRate) / 100 } : {}),
             gross: qty * rate,
             discount: 0,
             taxable,
+            taxable_amount: taxable,
             cgst_rate: cgstRate,
-            cgst_amount: (taxable * cgstRate) / 100,
+            cgst_amount: cgstAmt,
             sgst_rate: sgstRate,
-            sgst_amount: (taxable * sgstRate) / 100,
+            sgst_amount: sgstAmt,
             igst_rate: igstRate,
-            igst_amount: (taxable * igstRate) / 100,
-            total: taxable + lineTax,
+            igst_amount: igstAmt,
+            total: lineTotal,
+            total_amount: lineTotal,
             serial_numbers: Array.isArray(line.serials) ? line.serials : [],
         };
     });
+    const totals = {
+        taxable_total: Math.round(subtotalAmount * 100) / 100,
+        gross_total: Math.round(subtotalAmount * 100) / 100,
+        cgst_total: Math.round(cgstTotal * 100) / 100,
+        sgst_total: Math.round(sgstTotal * 100) / 100,
+        igst_total: Math.round(igstTotal * 100) / 100,
+        grand_total: Math.round(totalAmount * 100) / 100,
+    };
 
     return {
         id: String(rec.id || desktopRow.record_key),
@@ -138,6 +159,7 @@ async function getPurchaseInvoice(id) {
             receipt_date: rec.date,
             supplier: sup,
             items,
+            totals,
             subtotal: subtotalAmount,
             tax_total: taxAmount,
             grand_total: totalAmount,

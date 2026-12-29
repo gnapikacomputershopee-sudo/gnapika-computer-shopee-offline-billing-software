@@ -31,7 +31,8 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
     return supplier
   }
 
-  function productFor(line, tax, cost, hsn) {
+  function productFor(line, tax, cost, hsn, saleRate) {
+    const initialPrice = saleRate !== undefined ? saleRate : cost
     if (line.productId) {
       const item = query('SELECT id,name,sku,hsn FROM products WHERE id=?').get(line.productId)
       if (!item) throw new Error('Product not found.')
@@ -55,7 +56,7 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
       throw new Error('That item code belongs to a different product.')
     }
     return existing || query('INSERT INTO products(id,sku,name,price,tax,hsn) VALUES (?,?,?,?,?,?) RETURNING id,name,sku,hsn')
-      .get(id,sku,name,cost,tax,hsn)
+      .get(id,sku,name,initialPrice,tax,hsn)
   }
 
   function bill(id) {
@@ -95,6 +96,9 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
       const lines = input.lines.map(line=>{
         const quantity = integer(line.quantity,'Quantity',1,10_000)
         const unitCost = integer(line.unitCost,'Purchase rate',0,100_000_000)
+        const saleRate = line.saleRate===undefined || line.saleRate===null || line.saleRate===''
+          ? undefined
+          : integer(line.saleRate,'Sale rate',0,100_000_000)
         const hsn = text(line.hsn,'HSN code',8,true)
         if (hsn && !/^\d{4,8}$/.test(hsn)) throw new Error('Enter a valid HSN code.')
         const cgst = integer(line.cgst ?? 0,'CGST',0,10_000)
@@ -112,10 +116,16 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
           serials.add(key)
           return serial
         })
-        const item = productFor(line,cgst+sgst+igst,unitCost,hsn)
+        const item = productFor(line,cgst+sgst+igst,unitCost,hsn,saleRate)
         if (hsn && !item.hsn) query("UPDATE products SET hsn=? WHERE id=? AND hsn=''").run(hsn,item.id)
+        if (saleRate !== undefined) query('UPDATE products SET price=? WHERE id=?').run(saleRate,item.id)
+        query('UPDATE products SET purchaseCost=? WHERE id=?').run(unitCost,item.id)
         const {taxable,tax} = purchaseLineAmounts(quantity,unitCost,cgst,sgst,igst)
-        return { productId:item.id,name:item.name,sku:item.sku,hsn:hsn || item.hsn,quantity,unitCost,cgst,sgst,igst,taxable,tax,serials:itemSerials }
+        return {
+          productId:item.id,name:item.name,sku:item.sku,hsn:hsn || item.hsn,quantity,unitCost,
+          ...(saleRate !== undefined ? {saleRate} : {}),
+          cgst,sgst,igst,taxable,tax,serials:itemSerials,
+        }
       })
       const subtotal = lines.reduce((sum,line)=>sum+line.taxable,0)
       const tax = lines.reduce((sum,line)=>sum+line.tax,0)
@@ -175,8 +185,9 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
     availableSerialCount:productId=>query('SELECT count(*) AS count FROM stock_serials WHERE product_id=? AND sale_id IS NULL').get(productId).count,
     availableSerials(productId, value='') {
       const term = text(value,'Serial search',100,true).toLowerCase()
-      return query(`SELECT s.serial,b.reference,b.date FROM stock_serials s JOIN purchase_bills b ON b.id=s.purchase_id
-        WHERE s.product_id=? AND s.sale_id IS NULL AND instr(lower(s.serial),?)>0 ORDER BY b.date DESC,s.serial LIMIT 100`)
+      return query(`SELECT s.serial,COALESCE(b.reference,'Manual stock') AS reference,COALESCE(b.date,'') AS date
+        FROM stock_serials s LEFT JOIN purchase_bills b ON b.id=s.purchase_id
+        WHERE s.product_id=? AND s.sale_id IS NULL AND instr(lower(s.serial),?)>0 ORDER BY COALESCE(b.date,'') DESC,s.serial LIMIT 100`)
         .all(productId,term)
     },
     list:()=>query(`SELECT id,date,reference,supplier_id,supplier,subtotal,tax,total,paid,total-paid AS due,${itemSearch}

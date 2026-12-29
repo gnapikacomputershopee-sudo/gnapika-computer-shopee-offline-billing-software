@@ -17,6 +17,7 @@ const purchaseLine = z.object({
     hsn_code: shortText(12),
     quantity: precise(z.number().positive().max(10000), 3),
     rate: precise(z.number().positive().max(999999.9999), 4),
+    sale_rate: precise(z.number().min(0).max(999999.9999), 4).nullish(),
     cgst_rate: precise(z.number().min(0).max(100), 2).default(0),
     sgst_rate: precise(z.number().min(0).max(100), 2).default(0),
     igst_rate: precise(z.number().min(0).max(100), 2).default(0),
@@ -236,18 +237,25 @@ export async function POST(request) {
             let productId = item.product_id;
             // If product ID is not provided, look up or create product in DB
             const cleanHsn = typeof item.hsn_code === 'string' ? item.hsn_code.replace(/\s+/g, '').trim() : '';
-            if (productId && cleanHsn) {
+            const hasSaleRate = item.sale_rate !== undefined && item.sale_rate !== null && Number.isFinite(Number(item.sale_rate)) && Number(item.sale_rate) >= 0;
+            if (productId && (cleanHsn || hasSaleRate)) {
                 const { data: matchedProd } = await supabaseService
                     .from('products')
                     .select('id, description, catalog_details')
                     .eq('organization_id', context.organization_id)
                     .eq('id', productId)
                     .maybeSingle();
-                if (matchedProd && !matchedProd.catalog_details?.hsn) {
-                    const nextDetails = { ...(matchedProd.catalog_details || {}), hsn: cleanHsn };
-                    const nextDesc = matchedProd.description && /HSN:\s*\d{4,8}/i.test(matchedProd.description)
-                        ? matchedProd.description
-                        : [`HSN: ${cleanHsn}`, matchedProd.description].filter(Boolean).join(' | ');
+                if (matchedProd) {
+                    const currentDetails = matchedProd.catalog_details || {};
+                    const nextDetails = {
+                        ...currentDetails,
+                        ...(cleanHsn && !currentDetails.hsn ? { hsn: cleanHsn } : {}),
+                        ...(hasSaleRate ? { price: Math.round(Number(item.sale_rate) * 100) } : {}),
+                        ...(Number.isFinite(Number(item.rate)) ? { purchaseCost: Math.round(Number(item.rate) * 100) } : {}),
+                    };
+                    const nextDesc = cleanHsn && !(matchedProd.description && /HSN:\s*\d{4,8}/i.test(matchedProd.description))
+                        ? [`HSN: ${cleanHsn}`, matchedProd.description].filter(Boolean).join(' | ')
+                        : matchedProd.description;
                     await supabaseService
                         .from('products')
                         .update({ catalog_details: nextDetails, description: nextDesc })
@@ -265,11 +273,17 @@ export async function POST(request) {
                 if (productLookupError) throw productLookupError;
                 if (existingProd) {
                     productId = existingProd.id;
-                    if (cleanHsn && !existingProd.catalog_details?.hsn) {
-                        const nextDetails = { ...(existingProd.catalog_details || {}), hsn: cleanHsn };
-                        const nextDesc = existingProd.description && /HSN:\s*\d{4,8}/i.test(existingProd.description)
-                            ? existingProd.description
-                            : [`HSN: ${cleanHsn}`, existingProd.description].filter(Boolean).join(' | ');
+                    const currentDetails = existingProd.catalog_details || {};
+                    if ((cleanHsn && !currentDetails.hsn) || hasSaleRate || Number.isFinite(Number(item.rate))) {
+                        const nextDetails = {
+                            ...currentDetails,
+                            ...(cleanHsn && !currentDetails.hsn ? { hsn: cleanHsn } : {}),
+                            ...(hasSaleRate ? { price: Math.round(Number(item.sale_rate) * 100) } : {}),
+                            ...(Number.isFinite(Number(item.rate)) ? { purchaseCost: Math.round(Number(item.rate) * 100) } : {}),
+                        };
+                        const nextDesc = cleanHsn && !(existingProd.description && /HSN:\s*\d{4,8}/i.test(existingProd.description))
+                            ? [`HSN: ${cleanHsn}`, existingProd.description].filter(Boolean).join(' | ')
+                            : existingProd.description;
                         await supabaseService
                             .from('products')
                             .update({ catalog_details: nextDetails, description: nextDesc })
@@ -284,6 +298,7 @@ export async function POST(request) {
                     const catalogDetails = {
                         ...(cleanHsn ? { hsn: cleanHsn } : {}),
                         ...(Number.isFinite(Number(item.rate)) ? { purchaseCost: Math.round(Number(item.rate) * 100) } : {}),
+                        ...(hasSaleRate ? { price: Math.round(Number(item.sale_rate) * 100) } : {}),
                         tax: Math.round((Number(item.cgst_rate || 0) + Number(item.sgst_rate || 0) + Number(item.igst_rate || 0)) * 100),
                     };
                     const { data: newProd, error: prodErr } = await supabaseService

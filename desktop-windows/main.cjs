@@ -3,7 +3,7 @@ const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { passwordGate } = require('./password.cjs')
-const { desktopInvoiceHtml,desktopServiceSlipHtml,desktopQuotationHtml,desktopDBillHtml } = require('./invoice.cjs')
+const { desktopInvoiceHtml,websiteInvoiceHtml,desktopServiceSlipHtml,desktopQuotationHtml,desktopDBillHtml } = require('./invoice.cjs')
 const { makeBackup } = require('./cloud-backup.cjs')
 const { makeFileQueue } = require('./file-queue.cjs')
 const { makeOnlineSync } = require('./online-sync.cjs')
@@ -185,6 +185,11 @@ app.whenReady().then(() => {
     if (kind==='invoice') {
       const invoice = store.invoice(id)
       return {name:invoice.number,html:desktopInvoiceHtml(invoice)}
+    }
+    if (kind==='website-invoice') {
+      const detail = onlineSync.invoice(id)
+      if (!detail) throw new Error('Website invoice not found locally yet.')
+      return {name:detail.record.invoice_number || id,html:websiteInvoiceHtml(detail.record,detail.customer)}
     }
     throw new Error('Unknown printable document.')
   }

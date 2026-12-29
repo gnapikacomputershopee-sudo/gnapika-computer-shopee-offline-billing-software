@@ -217,3 +217,45 @@ test('sell() breaks down GST-inclusive rates into exact taxable, CGST, SGST, and
   } finally { shop.close() }
 })
 
+test('addStock() supports optional serial numbers for adding and removing stock',()=>{
+  const shop=openStore(':memory:')
+  try {
+    const date='2026-12-26'
+    const product=shop.product({sku:'ADJ-SER-1',name:'SSD',price:350000,tax:1800,openingStock:0,date})
+    assert.throws(()=>shop.addStock({productId:product.id,date,quantity:2,serials:['ONLY-1'],requestId:randomUUID()}),/one serial number per unit/)
+    const added=shop.addStock({productId:product.id,date,quantity:2,serials:['MAN-001','MAN-002'],requestId:randomUUID()})
+    assert.equal(added.stock,2)
+    assert.deepEqual(shop.availableSerials(product.id).map(s=>s.serial),['MAN-001','MAN-002'])
+    assert.equal(shop.availableSerials(product.id)[0].reference,'Manual stock')
+    assert.throws(()=>shop.addStock({productId:product.id,date,quantity:1,serials:['MAN-001'],requestId:randomUUID()}),/already exists/)
+    assert.throws(()=>shop.addStock({productId:product.id,date,quantity:-1,requestId:randomUUID()}),/serialised units/)
+    const removed=shop.addStock({productId:product.id,date,quantity:-1,serials:['MAN-001'],requestId:randomUUID()})
+    assert.equal(removed.stock,1)
+    assert.deepEqual(shop.availableSerials(product.id).map(s=>s.serial),['MAN-002'])
+    assert.throws(()=>shop.addStock({productId:product.id,date,quantity:-1,serials:['MISSING'],requestId:randomUUID()}),/not found/)
+  } finally { shop.close() }
+})
+
+test('savePurchase() stores optional saleRate on product without changing purchase bill totals',()=>{
+  const shop=openStore(':memory:')
+  try {
+    const date='2026-12-26'
+    const bill=shop.savePurchase({date,reference:'SALE-RATE-1',supplier:'Sample supplier',lines:[
+      {name:'NVMe Drive',newProduct:true,hsn:'84717020',quantity:2,unitCost:250000,saleRate:340000,cgst:900,sgst:900},
+    ]})
+    assert.equal(bill.subtotal,500000)
+    assert.equal(bill.tax,90000)
+    assert.equal(bill.total,590000)
+    assert.equal(bill.lines[0].saleRate,340000)
+    const product=shop.products()[0]
+    assert.equal(product.price,340000)
+    assert.equal(product.purchaseCost,250000)
+    shop.savePurchase({date,reference:'SALE-RATE-2',supplier:'Sample supplier',lines:[
+      {productId:product.id,quantity:1,unitCost:260000,saleRate:355000,cgst:900,sgst:900},
+    ]})
+    assert.equal(shop.products()[0].price,355000)
+    assert.equal(shop.products()[0].purchaseCost,260000)
+  } finally { shop.close() }
+})
+
+

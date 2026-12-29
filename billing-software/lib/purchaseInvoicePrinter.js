@@ -19,11 +19,15 @@ export function printPurchaseInvoice(purchaseInvoice) {
     const supplierPhone = supplier.phone || '-';
     const supplierGstin = supplier.gstin || '-';
     const supplierAddress = supplier.address || '-';
-    const taxableTotal = parseFloat(totals.taxable_total || totals.gross_total || 0);
-    const cgstTotal = parseFloat(totals.cgst_total || 0);
-    const sgstTotal = parseFloat(totals.sgst_total || 0);
-    const igstTotal = parseFloat(totals.igst_total || 0);
-    const grandTotal = parseFloat(totals.grand_total || (taxableTotal + cgstTotal + sgstTotal + igstTotal));
+    const itemSumTaxable = items.reduce((sum, item) => sum + (parseFloat(item.taxable_amount ?? item.taxable ?? ((parseFloat(item.quantity) || 1) * (parseFloat(item.rate || item.purchase_price) || 0))) || 0), 0);
+    const itemSumCgst = items.reduce((sum, item) => sum + (parseFloat(item.cgst_amount || 0) || 0), 0);
+    const itemSumSgst = items.reduce((sum, item) => sum + (parseFloat(item.sgst_amount || 0) || 0), 0);
+    const itemSumIgst = items.reduce((sum, item) => sum + (parseFloat(item.igst_amount || 0) || 0), 0);
+    const taxableTotal = parseFloat(totals.taxable_total ?? totals.gross_total ?? snapshot.subtotal ?? itemSumTaxable) || 0;
+    const cgstTotal = parseFloat(totals.cgst_total ?? itemSumCgst) || 0;
+    const sgstTotal = parseFloat(totals.sgst_total ?? itemSumSgst) || 0;
+    const igstTotal = parseFloat(totals.igst_total ?? itemSumIgst) || 0;
+    const grandTotal = parseFloat(totals.grand_total ?? snapshot.grand_total ?? (taxableTotal + cgstTotal + sgstTotal + igstTotal)) || 0;
     const itemsHtml = items
         .map((item, idx) => {
         const pName = item.product_name || item.products?.name || item.name || 'Product';

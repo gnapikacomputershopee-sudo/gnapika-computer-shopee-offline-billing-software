@@ -8,16 +8,25 @@ export function StockAdjustment({ product,branch,branches,onClose,onSave }) {
     const saving=useRef(false);
     const [status,setStatus]=useState('');
     const [busy,setBusy]=useState(false);
+    const [serialText,setSerialText]=useState('');
+    const parsedSerials=serialText.split(/[\r\n,]+/).map(v=>v.trim()).filter(Boolean);
     async function submit(event) {
         event.preventDefault();
         if (saving.current) return;
         saving.current=true;
         setBusy(true);
+        setStatus('');
         const values=Object.fromEntries(new FormData(event.currentTarget));
         requestId.current ||= crypto.randomUUID();
         try {
             const response=await fetch('/api/products/stock',{method:'POST',headers:{'Content-Type':'application/json'},
-                body:JSON.stringify({...values,request_id:requestId.current,product_id:product.id,branch_id:values.branch_id || null}),
+                body:JSON.stringify({
+                    ...values,
+                    serial_numbers:parsedSerials,
+                    request_id:requestId.current,
+                    product_id:product.id,
+                    branch_id:values.branch_id || null,
+                }),
                 signal:AbortSignal.timeout(8000),
             });
             const data=await response.json();
@@ -37,8 +46,19 @@ export function StockAdjustment({ product,branch,branches,onClose,onSave }) {
             className="ml-2 rounded border bg-background px-2 py-1">{branches.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
         <label className="block">Change in units <input name="quantity_to_add" type="number" required step=".001"
             className="ml-2 rounded border bg-background px-2 py-1" placeholder="e.g. −2 or 5"/></label>
+        <label className="block space-y-1">
+            <span>Serial numbers <span className="text-xs text-slate-500">(optional, one per line{parsedSerials.length ? ` · ${parsedSerials.length} entered` : ''})</span></span>
+            <textarea
+                value={serialText}
+                onChange={e=>setSerialText(e.target.value)}
+                rows={3}
+                placeholder="Optional: scan or type one serial number per unit adjusted"
+                className="block w-full rounded border bg-background px-2.5 py-1.5 font-mono text-xs"
+            />
+        </label>
         <div className="flex gap-3"><button disabled={busy} className="rounded bg-emerald-800 px-3 py-2 text-white">Save adjustment</button>
           <button type="button" disabled={busy} onClick={onClose}>Cancel</button></div>
         {status && <p role="alert">{status}</p>}
     </form>;
 }
+
