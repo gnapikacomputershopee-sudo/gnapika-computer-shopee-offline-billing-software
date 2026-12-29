@@ -89,3 +89,54 @@ test('desktop bills and payments retry after reconnect and keep their acknowledg
     rmSync(folder,{recursive:true,force:true})
   }
 })
+test('website collections on desktop bills apply idempotently and sync back with the same payment ID',async ()=>{
+  const folder=mkdtempSync(join(tmpdir(),'gnapika-ext-pay-'))
+  const file=join(folder,'accounts.sqlite')
+  const pairing={device:'test-device',token:'token',key:'key',url:'https://test.supabase.co'}
+  const shop=openStore(file)
+  const bill=shop.sell({date:'2026-12-29',customer:'Teja',paid:0,items:[
+    {description:'Laptop service',quantity:1,price:10000,discount:0,tax:0},
+  ]})
+  const source=shop.pendingSalesSync(pairing.device).source
+  const uploads=[]
+  let pullRows=[]
+  const sync=makeOnlineSync(folder,()=>pairing,()=>{},async (url,request)=>{
+    if (url.endsWith('/pull_shop_records')) {
+      const next=pullRows
+      pullRows=[]
+      return {ok:true,json:async()=>next}
+    }
+    if (url.endsWith('/push_desktop_sales')) {
+      uploads.push(JSON.parse(request.body))
+      return {ok:true,json:async()=>1}
+    }
+    return {ok:false,status:404,json:async()=>({})}
+  },shop)
+  try {
+    const extId='c2c7b1e3-5e32-4475-9a21-b4dc5f1f60aa'
+    pullRows=[{
+      kind:'desktop_bill_payments',
+      record_id:extId,
+      revision:1,
+      updated_at:'2026-12-29T10:00:00Z',
+      record:{id:extId,source_id:source,invoice_id:bill.id,amount_paise:6000,payment_method:'Bank Transfer',payment_date:'2026-12-29T10:00:00Z'},
+    }]
+    await sync.run()
+    assert.equal(shop.invoice(bill.id).paid,6000)
+    assert.equal(shop.invoice(bill.id).due,4000)
+    // Duplicate apply must be ignored.
+    assert.equal(shop.applyExternalBillPayment(pullRows[0]?.record || {id:extId,source_id:source,invoice_id:bill.id,amount_paise:6000,payment_method:'Bank Transfer',payment_date:'2026-12-29T10:00:00Z'}),false)
+    assert.equal(shop.invoice(bill.id).paid,6000)
+    // Push should acknowledge the exact payment ID back to Supabase.
+    await sync.run()
+    const pushed=uploads.find(u=>u.p_sales[0].payments.some(p=>p.id===extId))
+    assert.ok(pushed)
+    assert.equal(pushed.p_sales[0].invoice.paid,6000)
+    assert.equal(pushed.p_sales[0].payments[0].method,'Bank transfer')
+  } finally {
+    sync.close()
+    shop.close()
+    rmSync(folder,{recursive:true,force:true})
+  }
+})
+

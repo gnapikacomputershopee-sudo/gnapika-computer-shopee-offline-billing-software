@@ -1,5 +1,6 @@
 // lib/customerSync.ts
 import { supabaseService } from './supabase';
+import { getDesktopBillsByCustomer } from './billingRegister';
 /**
  * Normalizes an Indian phone number (removes +91, spaces, dashes, leading 0)
  */
@@ -185,10 +186,18 @@ export async function getEnrichedCustomers(organizationId) {
             return [];
         }
         const customersList = rawCustomers || [];
+        const desktopByCustomer = await getDesktopBillsByCustomer(organizationId, customersList);
         const duesMap = {};
         for (const inv of rawInvoices || []) {
             if (inv.customer_id) {
                 duesMap[inv.customer_id] = (duesMap[inv.customer_id] || 0) + (parseFloat(inv.balance_due) || 0);
+            }
+        }
+        for (const [customerId, desktopBills] of desktopByCustomer) {
+            for (const bill of desktopBills) {
+                if (bill.balance_due > 0) {
+                    duesMap[customerId] = (duesMap[customerId] || 0) + bill.balance_due;
+                }
             }
         }
         // 3. Return enriched list

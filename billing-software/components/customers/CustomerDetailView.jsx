@@ -39,7 +39,7 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
     }, [viewingInvoice]);
     // Sync payments if viewing invoice
     useEffect(() => {
-        if (!viewingInvoice?.id)
+        if (!viewingInvoice?.id || viewingInvoice?.desktop_source_id)
             return;
         let active = true;
         fetch(`/api/billing/${viewingInvoice.id}/payments`)
@@ -49,14 +49,14 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
                 return;
             if (data.invoice) {
                 setViewingInvoice((prev) => prev && prev.id === data.invoice.id ? { ...prev, ...data.invoice } : prev);
-                setCustomerInvoices((prev) => prev.map((it) => (it.id === data.invoice.id ? { ...it, ...data.invoice } : it)));
+                setCustomerInvoices((prev) => prev.map((it) => (!it.desktop_source_id && it.id === data.invoice.id ? { ...it, ...data.invoice } : it)));
             }
         })
             .catch(() => { });
         return () => {
             active = false;
         };
-    }, [viewingInvoice?.id]);
+    }, [viewingInvoice?.id, viewingInvoice?.desktop_source_id]);
     // Device Form
     const [deviceForm, setDeviceForm] = useState({
         device_type: 'Laptop',
@@ -347,13 +347,23 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
                     <td colSpan={7} className="p-6 text-center text-slate-400">
                       No invoices found.
                     </td>
-                  </tr>) : (filteredInvoices.map((inv) => (<tr key={inv.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition group/row">
+                  </tr>) : (filteredInvoices.map((inv) => {
+                  const isDesktop = !!inv.desktop_source_id;
+                  const key = inv.rowKey || (isDesktop ? `${inv.desktop_source_id}/${inv.id}` : inv.id);
+                  return (<tr key={key} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition group/row">
                       <td className="p-3 pl-4 font-mono text-slate-500">{inv.invoice_date?.slice(0, 10)}</td>
                       <td className="p-3">
-                        <button type="button" onClick={() => setViewingInvoice(inv)} className="font-mono font-bold text-primary hover:text-primary/80 hover:underline flex items-center gap-1.5 cursor-pointer text-left group" title="Click to view Tax Invoice">
-                          <span>{inv.invoice_number}</span>
-                          <Eye className="w-3.5 h-3.5 text-primary/60 group-hover:text-primary transition-colors shrink-0"/>
-                        </button>
+                        {isDesktop ? (
+                          <Link href={inv.href || `/dashboard/billing/desktop?source=${inv.desktop_source_id}&invoice=${inv.id}`} className="font-mono font-bold text-primary hover:text-primary/80 hover:underline inline-flex items-center gap-1.5" title="Click to view desktop bill">
+                            <span>{inv.invoice_number}</span>
+                            <span className="text-[9px] font-sans font-semibold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 no-underline">Desktop</span>
+                          </Link>
+                        ) : (
+                          <button type="button" onClick={() => setViewingInvoice(inv)} className="font-mono font-bold text-primary hover:text-primary/80 hover:underline flex items-center gap-1.5 cursor-pointer text-left group" title="Click to view Tax Invoice">
+                            <span>{inv.invoice_number}</span>
+                            <Eye className="w-3.5 h-3.5 text-primary/60 group-hover:text-primary transition-colors shrink-0"/>
+                          </button>
+                        )}
                       </td>
                       <td className="p-3">{inv.payment_method || 'Cash'}</td>
                       <td className="p-3 text-right font-mono font-bold text-slate-900 dark:text-white">
@@ -367,10 +377,17 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
                       </td>
                       <td className="p-3 pr-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button type="button" onClick={() => setViewingInvoice(inv)} className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 dark:hover:bg-blue-900/50 transition inline-flex items-center gap-1 cursor-pointer" title="View Tax Invoice">
-                            <Eye className="w-3.5 h-3.5"/>
-                            <span>View Bill</span>
-                          </button>
+                          {isDesktop ? (
+                            <Link href={inv.href || `/dashboard/billing/desktop?source=${inv.desktop_source_id}&invoice=${inv.id}`} className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 dark:hover:bg-blue-900/50 transition inline-flex items-center gap-1" title="View Desktop Bill">
+                              <Eye className="w-3.5 h-3.5"/>
+                              <span>View Bill</span>
+                            </Link>
+                          ) : (
+                            <button type="button" onClick={() => setViewingInvoice(inv)} className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 dark:hover:bg-blue-900/50 transition inline-flex items-center gap-1 cursor-pointer" title="View Tax Invoice">
+                              <Eye className="w-3.5 h-3.5"/>
+                              <span>View Bill</span>
+                            </button>
+                          )}
                           <button type="button" onClick={() => {
                     setInvoiceToShare(inv);
                     setIsShareModalOpen(true);
@@ -385,7 +402,8 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
                             </button>)}
                         </div>
                       </td>
-                    </tr>)))}
+                    </tr>);
+                  }))}
               </tbody>
             </table>
           </div>
@@ -921,8 +939,12 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
             setIsPaymentModalOpen(false);
             setSelectedInvoice(null);
         }} onPaymentSuccess={(updated) => {
-            setCustomerInvoices((prev) => prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
-            if (viewingInvoice?.id === updated.id) {
+            const updatedKey = updated.rowKey || (updated.desktop_source_id ? `${updated.desktop_source_id}/${updated.id}` : updated.id);
+            setCustomerInvoices((prev) => prev.map((item) => {
+                const key = item.rowKey || (item.desktop_source_id ? `${item.desktop_source_id}/${item.id}` : item.id);
+                return key === updatedKey ? { ...item, ...updated, desktop_source_id: item.desktop_source_id, rowKey: item.rowKey, href: item.href } : item;
+            }));
+            if (viewingInvoice && (viewingInvoice.rowKey || viewingInvoice.id) === updatedKey) {
                 setViewingInvoice((prev) => ({ ...prev, ...updated }));
             }
         }}/>
@@ -950,7 +972,7 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
                 grandTotal: parseFloat(invoiceToShare.total_grand_amount || 0),
                 balanceDue: parseFloat(invoiceToShare.balance_due || 0),
                 url: typeof window !== 'undefined'
-                    ? `${window.location.origin}/dashboard/billing/${invoiceToShare.id}`
+                    ? `${window.location.origin}${invoiceToShare.href || `/dashboard/billing/${invoiceToShare.id}`}`
                     : undefined,
             }
             : null}/>

@@ -3,6 +3,15 @@ import { useState, useEffect, useRef } from 'react';
 import { X, CreditCard, Banknote, QrCode, Building, CheckCircle2, ArrowRight, Receipt, PlusCircle, History, } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/formatters';
+
+function getPaymentsEndpoint(invoice) {
+    if (!invoice?.id) return null;
+    if (invoice.desktop_source_id) {
+        return `/api/billing/desktop/${invoice.desktop_source_id}/${invoice.id}/payments`;
+    }
+    return `/api/billing/${invoice.id}/payments`;
+}
+
 export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSuccess, }) {
     const [amount, setAmount] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('Cash');
@@ -13,34 +22,72 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
     const saving = useRef(false);
     const [loadingHistory, setLoadingHistory] = useState(false);
     const [paymentHistory, setPaymentHistory] = useState([]);
-    // Current balance calculations
-    const grandTotal = parseFloat(invoice?.total_grand_amount || '0');
-    const amountPaid = parseFloat(invoice?.amount_paid || '0');
-    const balanceDue = parseFloat(invoice?.balance_due !== undefined
-        ? invoice.balance_due
-        : Math.max(0, grandTotal - amountPaid).toString());
-    // Reset and load existing payment history when modal opens
+    const [liveInvoice, setLiveInvoice] = useState(invoice);
+
     useEffect(() => {
-        if (isOpen && invoice?.id) {
-            setAmount(balanceDue > 0 ? balanceDue.toString() : '');
-            setPaymentMethod('Cash');
-            setTransactionRef('');
-            setPaymentDate(new Date().toISOString().slice(0, 10));
-            // Load payment slot history
-            setLoadingHistory(true);
-            fetch(`/api/billing/${invoice.id}/payments`)
-                .then((res) => res.json())
-                .then((data) => {
-                if (data?.payments) {
-                    setPaymentHistory(data.payments);
+        setLiveInvoice(invoice);
+    }, [invoice]);
+
+    const activeInvoice = liveInvoice || invoice;
+    const invoiceKey = activeInvoice?.desktop_source_id
+        ? `${activeInvoice.desktop_source_id}/${activeInvoice.id}`
+        : activeInvoice?.id || '';
+
+    // Current balance calculations
+    const grandTotal = parseFloat(activeInvoice?.total_grand_amount || '0') || 0;
+    const amountPaid = parseFloat(activeInvoice?.amount_paid || '0') || 0;
+    const balanceDue = Math.max(
+        0,
+        parseFloat(activeInvoice?.balance_due !== undefined
+            ? activeInvoice.balance_due
+            : Math.max(0, grandTotal - amountPaid).toString()) || 0,
+    );
+
+    // Reset and load existing payment history when modal opens for a bill
+    useEffect(() => {
+        if (!isOpen || !invoice?.id) return;
+        const initialTotal = parseFloat(invoice?.total_grand_amount || '0') || 0;
+        const initialPaid = parseFloat(invoice?.amount_paid || '0') || 0;
+        const initialDue = Math.max(
+            0,
+            parseFloat(invoice?.balance_due !== undefined
+                ? invoice.balance_due
+                : Math.max(0, initialTotal - initialPaid).toString()) || 0,
+        );
+        setAmount(initialDue > 0 ? initialDue.toFixed(2) : '');
+        setPaymentMethod('Cash');
+        setTransactionRef('');
+        setPaymentDate(new Date().toISOString().slice(0, 10));
+        setPaymentHistory([]);
+        request.current = undefined;
+
+        const endpoint = getPaymentsEndpoint(invoice);
+        if (!endpoint) return;
+        let cancelled = false;
+        setLoadingHistory(true);
+        fetch(endpoint)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (cancelled || !data) return;
+                if (data.payments) setPaymentHistory(data.payments);
+                if (data.invoice) {
+                    setLiveInvoice((prev) => ({ ...(prev || invoice), ...data.invoice }));
+                    const freshDue = Math.max(0, parseFloat(data.invoice.balance_due ?? initialDue) || 0);
+                    setAmount(freshDue > 0 ? freshDue.toFixed(2) : '');
                 }
             })
-                .catch((err) => console.warn('Error loading payment history:', err))
-                .finally(() => setLoadingHistory(false));
-        }
-    }, [isOpen, invoice?.id, balanceDue]);
-    if (!isOpen || !invoice)
+            .catch((err) => console.warn('Error loading payment history:', err))
+            .finally(() => {
+                if (!cancelled) setLoadingHistory(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, invoice?.id, invoice?.desktop_source_id]);
+
+    if (!isOpen || !activeInvoice)
         return null;
+
     const handleRecordPayment = async (e) => {
         e.preventDefault();
         const payVal = parseFloat(amount);
@@ -48,24 +95,27 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
             toast.error('Please enter a valid payment amount');
             return;
         }
-        if (payVal > balanceDue) {
+        if (payVal > balanceDue + 0.001) {
             toast.error(`Amount cannot exceed the remaining balance due of ${formatCurrency(balanceDue)}`);
             return;
         }
-        if (saving.current)
+        const endpoint = getPaymentsEndpoint(activeInvoice);
+        if (!endpoint || saving.current)
             return;
         saving.current = true;
         const current = request.current;
-        const record = current && current.invoiceId === invoice.id ? current : { id: crypto.randomUUID(), invoiceId: invoice.id };
+        const record = current && current.invoiceKey === invoiceKey
+            ? current
+            : { id: crypto.randomUUID(), invoiceKey };
         request.current = record;
         setSubmitting(true);
         try {
-            const res = await fetch(`/api/billing/${invoice.id}/payments`, {
+            const res = await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     request_id: record.id,
-                    amount: payVal,
+                    amount: Math.min(payVal, balanceDue),
                     payment_method: paymentMethod,
                     transaction_ref: transactionRef.trim() || undefined,
                     payment_date: paymentDate ? new Date(paymentDate).toISOString() : undefined,
@@ -82,17 +132,23 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
             if (data.payments) {
                 setPaymentHistory(data.payments);
             }
+            const mergedInvoice = {
+                ...activeInvoice,
+                ...data.invoice,
+                desktop_source_id: activeInvoice.desktop_source_id ?? data.invoice?.desktop_source_id ?? null,
+                rowKey: activeInvoice.rowKey || invoiceKey,
+            };
+            setLiveInvoice(mergedInvoice);
             if (onPaymentSuccess) {
-                onPaymentSuccess(data.invoice);
+                onPaymentSuccess(mergedInvoice, data);
             }
             // Close modal if fully settled
-            if (data.new_balance_due <= 0) {
-                toast.success(`Invoice ${invoice.invoice_number} is now fully paid!`);
+            if (Number(data.new_balance_due) <= 0) {
+                toast.success(`Invoice ${activeInvoice.invoice_number} is now fully paid!`);
                 onClose();
             }
             else {
-                // Update remaining balance in input
-                setAmount(data.new_balance_due.toString());
+                setAmount(Number(data.new_balance_due).toFixed(2));
                 setTransactionRef('');
             }
         }
@@ -104,11 +160,11 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
             setSubmitting(false);
         }
     };
-    const customerName = invoice.customers?.customer_name ||
-        invoice.invoice_snapshot?.customer?.customer_name ||
+    const customerName = activeInvoice.customers?.customer_name ||
+        activeInvoice.invoice_snapshot?.customer?.customer_name ||
         'Counter Customer';
-    const customerPhone = invoice.customers?.phone_number ||
-        invoice.invoice_snapshot?.customer?.phone_number ||
+    const customerPhone = activeInvoice.customers?.phone_number ||
+        activeInvoice.invoice_snapshot?.customer?.phone_number ||
         '-';
     return (<div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
@@ -119,11 +175,16 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
               <Receipt className="w-5 h-5"/>
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                 <span>Collect Due Payment</span>
                 <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950 text-primary border border-indigo-200/60 dark:border-indigo-800">
-                  {invoice.invoice_number}
+                  {activeInvoice.invoice_number}
                 </span>
+                {activeInvoice.desktop_source_id && (
+                  <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                    Desktop Bill
+                  </span>
+                )}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Customer: <strong className="text-slate-800 dark:text-slate-200">{customerName}</strong>
@@ -176,7 +237,7 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
             {loadingHistory ? (<div className="text-center py-4 text-xs text-slate-400 animate-pulse">
                 Loading payment history...
               </div>) : paymentHistory.length === 0 ? (<div className="p-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center text-xs text-slate-400">
-                No payment slots recorded yet.
+                No itemized payment slots recorded yet.
               </div>) : (<div className="border border-slate-200/80 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800 max-h-36 overflow-y-auto">
                 {paymentHistory.map((slot, idx) => (<div key={slot.id || idx} className="p-2.5 px-3 flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2">
@@ -194,11 +255,11 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
                       </div>
                     </div>
                     <span className="text-slate-400 text-[11px] font-mono">
-                      {new Date(slot.payment_date).toLocaleDateString('en-IN', {
+                      {slot.payment_date ? new Date(slot.payment_date).toLocaleDateString('en-IN', {
                     day: '2-digit',
                     month: 'short',
                     year: 'numeric',
-                })}
+                }) : '-'}
                     </span>
                   </div>))}
               </div>)}
@@ -211,7 +272,7 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
                   <PlusCircle className="w-3.5 h-3.5 text-primary"/>
                   <span>Record New Payment Slot</span>
                 </span>
-                <button type="button" onClick={() => setAmount(balanceDue.toString())} className="text-[11px] font-bold text-primary hover:underline cursor-pointer">
+                <button type="button" onClick={() => setAmount(balanceDue.toFixed(2))} className="text-[11px] font-bold text-primary hover:underline cursor-pointer">
                   Pay Full Balance ({formatCurrency(balanceDue)})
                 </button>
               </div>
@@ -223,7 +284,7 @@ export function PaymentCollectionModal({ invoice, isOpen, onClose, onPaymentSucc
                 </label>
                 <div className="relative">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">₹</span>
-                  <input type="number" step="0.01" min="1" max={balanceDue} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Enter payment amount" className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-primary text-slate-900 dark:text-white" required/>
+                  <input type="number" step="0.01" min="0.01" max={balanceDue} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Enter payment amount" className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-primary text-slate-900 dark:text-white" required/>
                 </div>
               </div>
 

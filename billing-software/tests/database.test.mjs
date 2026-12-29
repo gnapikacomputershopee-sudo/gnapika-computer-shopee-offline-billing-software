@@ -204,10 +204,48 @@ const projection=(await db.query('SELECT pull_shared_finance($1,$2,$3,-1,0) AS d
 assert.ok(projection.rows.some(row=>row.kind==='stock' && row.id===sharedProduct && Number(row.other)===-2))
 assert.ok(projection.rows.some(row=>row.kind==='voucher' && row.id===voucherId && row.edit_version===2))
 assert.ok(!projection.rows.some(row=>row.reference==='Desktop courier'))
+await db.exec(await sql('migrations/023_unified_billing_customer_payments.sql'))
+assert.equal((await db.query("SELECT has_table_privilege('service_role','desktop_catalog_links','SELECT') AS access")).rows[0].access,true)
+assert.equal((await db.query("SELECT has_table_privilege('anon','desktop_bill_payments','SELECT') AS access")).rows[0].access,false)
+assert.equal((await db.query("SELECT has_table_privilege('authenticated','desktop_bill_payments','SELECT') AS access")).rows[0].access,false)
+// Desktop bill with normalized phone matching synced customer (+91 90123 45678 vs 9012345678)
+const matchedDesktopId='eb1049a2-b888-4a77-a316-9cac724ab399'
+const matchedSale={revision:1,invoice:{id:matchedDesktopId,number:'TEST-MATCH-1',date:'2026-12-29',customer:'Synced profile',phone:'9012345678',total:20000,paid:5000},payments:[]}
+assert.equal(await push(matchedSale),1)
+const matchedRow=(await db.query('SELECT id,desktop_source_id,amount_paid,balance_due,customers FROM billing_register WHERE organization_id=$1 AND id=$2',[org,matchedDesktopId])).rows[0]
+assert.equal(matchedRow.customers.id,otherCustomer)
+assert.equal(Number(matchedRow.amount_paid),50)
+assert.equal(Number(matchedRow.balance_due),150)
+const syncBeforeWebPay=(await pull(0)).at(-1)?.revision ?? 0
+const webPayId='c2c7b1e3-5e32-4475-9a21-b4dc5f1f60aa'
+const collectDesktopSql='SELECT collect_desktop_bill_payment($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result'
+const webPayParams=[webPayId,org,sourceId,matchedDesktopId,80,'UPI','GPay-123',issueDate,user]
+const webPay=(await db.query(collectDesktopSql,webPayParams)).rows[0].result
+const webPayRepeat=(await db.query(collectDesktopSql,webPayParams)).rows[0].result
+assert.equal(webPay.created,true)
+assert.equal(webPayRepeat.created,false)
+assert.equal(Number(webPay.new_amount_paid),130)
+assert.equal(Number(webPay.new_balance_due),70)
+assert.equal(webPay.payments.length,1)
+const afterWebPay=(await db.query('SELECT amount_paid,balance_due FROM billing_register WHERE organization_id=$1 AND id=$2',[org,matchedDesktopId])).rows[0]
+assert.equal(Number(afterWebPay.amount_paid),130)
+assert.equal(Number(afterWebPay.balance_due),70)
+const pulledWebPay=await pull(syncBeforeWebPay)
+assert.ok(pulledWebPay.some(r=>r.kind==='desktop_bill_payments' && r.record_id===webPayId && Number(r.record.amount_paise)===8000))
+// Simulate desktop acknowledging the same payment ID and pushing revision+1 -> must NOT double count.
+const ackedSale={...matchedSale,revision:2,invoice:{...matchedSale.invoice,paid:13000},payments:[{id:webPayId,date:'2026-12-19',method:'UPI',amount:8000}]}
+assert.equal(await push(ackedSale),1)
+const afterAck=(await db.query('SELECT amount_paid,balance_due FROM billing_register WHERE organization_id=$1 AND id=$2',[org,matchedDesktopId])).rows[0]
+assert.equal(Number(afterAck.amount_paid),130)
+assert.equal(Number(afterAck.balance_due),70)
+const finalTotals=(await db.query('SELECT * FROM billing_register_totals($1)',[org])).rows[0]
+assert.equal(Number(finalTotals.invoice_count),5)
+assert.equal(Math.round(Number(finalTotals.due)*100),(await db.query('SELECT balance_due FROM billing_register WHERE organization_id=$1',[org])).rows.reduce((s,r)=>s+Math.round(Number(r.balance_due)*100),0))
 await db.query('UPDATE desktop_backup_devices SET revoked_at=now() WHERE id=$1',[device])
 await assert.rejects(()=>push(sale),{code:'42501'})
 await assert.rejects(()=>pull(0),{code:'42501'})
 await db.close()
+console.log('Passed: unified billing register customer mapping, desktop bill collections, idempotency, anti-double-counting, and sync pull.')
 console.log('Passed: online sync bootstrap, invoice/payment changes, deletion, shop isolation and revocation.')
 console.log('Passed: atomic payment collection and idempotent retry.')
 console.log('Passed: offline numbering retained, wrong fiscal year rejected, opening ledger balance, vouchers and trial balance.')

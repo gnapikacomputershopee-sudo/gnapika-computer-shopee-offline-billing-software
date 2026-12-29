@@ -1,14 +1,30 @@
 'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Receipt, Plus, Eye, Search, CheckCircle2, AlertTriangle, Clock, PlusCircle, Share2, X, } from 'lucide-react';
 import { formatCurrency } from '@/lib/formatters';
 import { PaymentCollectionModal } from '@/components/billing/PaymentCollectionModal';
 import { ShareModal } from '@/components/common/ShareModal';
 import { PaginationControls } from '@/components/common/PaginationControls';
+
+function computeKpis(list) {
+    const dueInvoicesCount = list.filter((inv) => (parseFloat(inv.balance_due || '0') || 0) > 0).length;
+    return {
+        totalInvoicesCount: list.length,
+        totalSalesAmount: list.reduce((sum, inv) => sum + (parseFloat(inv.total_grand_amount || '0') || 0), 0),
+        totalCollectedAmount: list.reduce((sum, inv) => sum + (parseFloat(inv.amount_paid || '0') || 0), 0),
+        totalOutstandingDue: list.reduce((sum, inv) => sum + (parseFloat(inv.balance_due || '0') || 0), 0),
+        dueInvoicesCount,
+        paidInvoicesCount: list.length - dueInvoicesCount,
+    };
+}
+
 export function BillingDashboardView({ initialInvoices, initialTotal, initialKpis, }) {
+    const router = useRouter();
     const [invoices, setInvoices] = useState(initialInvoices);
     const [totalItems, setTotalItems] = useState(initialTotal ?? initialInvoices.length);
+    const [kpis, setKpis] = useState(initialKpis || computeKpis(initialInvoices));
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(25);
     const [searchTerm, setSearchTerm] = useState('');
@@ -19,21 +35,18 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const isFirstRender = useRef(true);
     const abortRef = useRef(null);
-    const kpis = initialKpis || {
-        totalInvoicesCount: initialInvoices.length,
-        totalSalesAmount: initialInvoices.reduce((sum, inv) => sum + (parseFloat(inv.total_grand_amount || '0') || 0), 0),
-        totalCollectedAmount: initialInvoices.reduce((sum, inv) => sum + (parseFloat(inv.amount_paid || '0') || 0), 0),
-        totalOutstandingDue: initialInvoices.reduce((sum, inv) => sum + (parseFloat(inv.balance_due || '0') || 0), 0),
-        dueInvoicesCount: initialInvoices.filter((inv) => parseFloat(inv.balance_due || '0') > 0).length,
-        paidInvoicesCount: initialInvoices.length -
-            initialInvoices.filter((inv) => parseFloat(inv.balance_due || '0') > 0).length,
-    };
+
+    useEffect(() => {
+        if (initialKpis) setKpis(initialKpis);
+    }, [initialKpis]);
+
     useEffect(() => {
         if (page === 1 && pageSize === 25 && !searchTerm.trim() && statusFilter === 'ALL') {
             setInvoices(initialInvoices);
             setTotalItems(initialTotal ?? initialInvoices.length);
         }
     }, [initialInvoices, initialTotal, page, pageSize, searchTerm, statusFilter]);
+
     const fetchInvoices = useCallback(async (targetPage, targetLimit, targetQ, targetStatus) => {
         abortRef.current?.abort();
         const controller = new AbortController();
@@ -66,6 +79,7 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
                 setLoading(false);
         }
     }, []);
+
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
@@ -75,7 +89,8 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
             fetchInvoices(page, pageSize, searchTerm, statusFilter);
         }, 150);
         return () => clearTimeout(timer);
-    }, [page, pageSize, searchTerm, statusFilter, fetchInvoices, initialInvoices]);
+    }, [page, pageSize, searchTerm, statusFilter, fetchInvoices]);
+
     const handleSearchChange = (val) => {
         setSearchTerm(val);
         setPage(1);
@@ -88,8 +103,47 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
         setSelectedInvoiceForPayment(invoice);
         setIsPaymentModalOpen(true);
     };
-    const handlePaymentSuccess = (updatedInvoice) => {
-        setInvoices((prev) => prev.map((item) => (item.id === updatedInvoice.id ? { ...item, ...updatedInvoice } : item)));
+    const handlePaymentSuccess = (updatedInvoice, receipt) => {
+        const updatedKey = updatedInvoice.rowKey ||
+            (updatedInvoice.desktop_source_id ? `${updatedInvoice.desktop_source_id}/${updatedInvoice.id}` : updatedInvoice.id);
+        const collected = Number(receipt?.amount || 0);
+        const wasSettled = Number(updatedInvoice.balance_due ?? 0) <= 0;
+        let becamePaid = false;
+
+        setInvoices((prev) => {
+            const next = prev.map((item) => {
+                if (item.rowKey !== updatedKey && !(item.id === updatedInvoice.id && !item.desktop_source_id && !updatedInvoice.desktop_source_id)) {
+                    return item;
+                }
+                if ((parseFloat(item.balance_due || '0') || 0) > 0 && wasSettled) {
+                    becamePaid = true;
+                }
+                return {
+                    ...item,
+                    ...updatedInvoice,
+                    rowKey: item.rowKey,
+                    href: item.href,
+                    itemCount: item.itemCount,
+                    desktop_source_id: item.desktop_source_id,
+                    customers: updatedInvoice.customers || item.customers,
+                };
+            });
+            if (statusFilter === 'DUE') {
+                return next.filter((item) => (parseFloat(item.balance_due || '0') || 0) > 0);
+            }
+            return next;
+        });
+
+        if (collected > 0 && receipt?.created !== false) {
+            setKpis((prev) => ({
+                ...prev,
+                totalCollectedAmount: Math.round((prev.totalCollectedAmount + collected) * 100) / 100,
+                totalOutstandingDue: Math.max(0, Math.round((prev.totalOutstandingDue - collected) * 100) / 100),
+                dueInvoicesCount: becamePaid ? Math.max(0, prev.dueInvoicesCount - 1) : prev.dueInvoicesCount,
+                paidInvoicesCount: becamePaid ? prev.paidInvoicesCount + 1 : prev.paidInvoicesCount,
+            }));
+        }
+        router.refresh();
     };
     const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
     return (<div className="space-y-6">
@@ -98,7 +152,7 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-1">
             <Receipt className="w-4 h-4"/>
-            <span>Point of Sale & Invoices</span>
+            <span>Point of Sale &amp; Invoices</span>
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">
             Billing &amp; Outstanding Dues
@@ -232,7 +286,13 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
                 })}
                       </td>
                       <td className="p-4 font-semibold text-slate-900 dark:text-white">
-                        <div>{invoice.customers?.customer_name || 'Walk-in Customer'}</div>
+                        {invoice.customers?.id ? (
+                          <Link href={`/dashboard/customers/${invoice.customers.id}`} className="hover:text-primary hover:underline transition">
+                            {invoice.customers.customer_name || 'Walk-in Customer'}
+                          </Link>
+                        ) : (
+                          <div>{invoice.customers?.customer_name || 'Walk-in Customer'}</div>
+                        )}
                         {invoice.customers?.phone_number && (<div className="text-xs font-normal text-slate-500 font-mono">
                             {invoice.customers.phone_number}
                           </div>)}
@@ -267,7 +327,7 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
                       </td>
                       <td className="p-4 pr-6 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          {!invoice.desktop_source_id && balanceDue > 0 && (<button type="button" onClick={() => handleOpenPayment(invoice)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-xs cursor-pointer">
+                          {balanceDue > 0 && (<button type="button" onClick={() => handleOpenPayment(invoice)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-xs cursor-pointer">
                               <PlusCircle className="w-3.5 h-3.5"/>
                               <span>Collect</span>
                             </button>)}
@@ -275,10 +335,10 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
                             <Eye className="w-3.5 h-3.5 text-primary"/>
                             <span>View</span>
                           </Link>
-                          {!invoice.desktop_source_id && <button type="button" onClick={() => setInvoiceToShare(invoice)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition cursor-pointer" title="Share invoice via WhatsApp or Email">
+                          <button type="button" onClick={() => setInvoiceToShare(invoice)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition cursor-pointer" title="Share invoice via WhatsApp or Email">
                             <Share2 className="w-3.5 h-3.5 text-emerald-600"/>
                             <span className="hidden sm:inline">Share</span>
-                          </button>}
+                          </button>
                         </div>
                       </td>
                     </tr>);
@@ -317,7 +377,7 @@ export function BillingDashboardView({ initialInvoices, initialTotal, initialKpi
                 grandTotal: parseFloat(invoiceToShare.total_grand_amount || 0),
                 balanceDue: parseFloat(invoiceToShare.balance_due || 0),
                 url: typeof window !== 'undefined'
-                    ? `${window.location.origin}/dashboard/billing/${invoiceToShare.id}`
+                    ? `${window.location.origin}${invoiceToShare.href || `/dashboard/billing/${invoiceToShare.id}`}`
                     : undefined,
             }
             : null}/>

@@ -3,6 +3,7 @@ import { getCurrentUserContext } from '@/lib/auth';
 import { redirect, notFound } from 'next/navigation';
 import { supabaseService } from '@/lib/supabase';
 import { getAmcContracts, getCustomerDevices, getCrmActivities } from '@/lib/crm';
+import { getDesktopBillsByCustomer } from '@/lib/billingRegister';
 import { CustomerDetailView } from '@/components/customers/CustomerDetailView';
 export const dynamic = 'force-dynamic';
 export default async function CustomerDetailPage({ params: routeParams }) {
@@ -21,12 +22,13 @@ export default async function CustomerDetailPage({ params: routeParams }) {
     if (customerError || !customer) {
         notFound();
     }
-    // 2. Fetch customer invoices with complete details & items
-    const { data: invoices } = await supabaseService
-        .from('invoices')
-        .select(`
+    // 2. Fetch customer invoices, service jobs, org customers (for unambiguous desktop matching), and CRM data
+    const [invoicesRes, servicesRes, orgCustomersRes, amcs, devices, activities] = await Promise.all([
+        supabaseService
+            .from('invoices')
+            .select(`
       *,
-      customers ( customer_name, phone_number, alt_phone_number, email, address, gstin ),
+      customers ( id, customer_name, phone_number, alt_phone_number, email, address, gstin ),
       invoice_items (
         id,
         quantity,
@@ -38,13 +40,12 @@ export default async function CustomerDetailPage({ params: routeParams }) {
         products ( name, sku, description )
       )
     `)
-        .eq('customer_id', customerId)
-        .eq('organization_id', context.organization_id)
-        .order('invoice_date', { ascending: false });
-    // 3. Fetch customer service jobs
-    const { data: services } = await supabaseService
-        .from('service_jobs')
-        .select(`
+            .eq('customer_id', customerId)
+            .eq('organization_id', context.organization_id)
+            .order('invoice_date', { ascending: false }),
+        supabaseService
+            .from('service_jobs')
+            .select(`
       id,
       service_ref_number,
       created_at,
@@ -57,16 +58,29 @@ export default async function CustomerDetailPage({ params: routeParams }) {
       status,
       expected_completion_date
     `)
-        .eq('customer_id', customerId)
-        .eq('organization_id', context.organization_id)
-        .order('created_at', { ascending: false });
-    // 4. Fetch CRM data (AMCs, Devices, Activities)
-    const [amcs, devices, activities] = await Promise.all([
+            .eq('customer_id', customerId)
+            .eq('organization_id', context.organization_id)
+            .order('created_at', { ascending: false }),
+        supabaseService
+            .from('customers')
+            .select('id, customer_name, phone_number, alt_phone_number, email')
+            .eq('organization_id', context.organization_id)
+            .limit(1000),
         getAmcContracts(context.organization_id, customerId),
         getCustomerDevices(context.organization_id, customerId),
         getCrmActivities(context.organization_id, customerId),
     ]);
+
+    const desktopByCustomer = await getDesktopBillsByCustomer(
+        context.organization_id,
+        orgCustomersRes.data || [customer],
+    );
+    const desktopBills = desktopByCustomer.get(customerId) || [];
+    const combinedInvoices = [...(invoicesRes.data || []), ...desktopBills].sort(
+        (a, b) => String(b.invoice_date || '').localeCompare(String(a.invoice_date || '')),
+    );
+
     return (<div className="max-w-6xl mx-auto">
-      <CustomerDetailView customer={customer} invoices={invoices || []} services={services || []} amcs={amcs || []} devices={devices || []} activities={activities || []}/>
+      <CustomerDetailView customer={customer} invoices={combinedInvoices} services={servicesRes.data || []} amcs={amcs || []} devices={devices || []} activities={activities || []}/>
     </div>);
 }

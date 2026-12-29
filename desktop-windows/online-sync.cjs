@@ -4,7 +4,7 @@ const { DatabaseSync } = require('node:sqlite')
 const { join } = require('node:path')
 
 const kinds = new Set(['invoices','payments','customers','products','suppliers','purchase_receipts',
-  'service_jobs','quotations','staff_attendance','daily_expenses','account_vouchers','stock_transfers'])
+  'service_jobs','quotations','staff_attendance','daily_expenses','account_vouchers','stock_transfers','desktop_bill_payments'])
 
 function makeOnlineSync(folder,getDevice,changed,request=fetch,salesStore) {
   const db = new DatabaseSync(join(folder,'online-records.sqlite'))
@@ -40,6 +40,7 @@ function makeOnlineSync(folder,getDevice,changed,request=fetch,salesStore) {
   function commit(device,rows,since) {
     if (!Array.isArray(rows) || rows.length>75) throw new Error('Invalid records batch.')
     let last=since
+    const externalPayments=[]
     db.exec('BEGIN')
     try {
       for (const row of rows) {
@@ -48,7 +49,10 @@ function makeOnlineSync(folder,getDevice,changed,request=fetch,salesStore) {
             typeof row.updated_at!=='string' || !Number.isFinite(Date.parse(row.updated_at)) ||
             (row.record!==null && (!row.record || row.record.id!==row.record_id))) throw new Error('Invalid online record.')
         if (row.record===null) remove.run(device,row.kind,row.record_id)
-        else put.run(device,row.kind,row.record_id,row.revision,row.updated_at,JSON.stringify(row.record))
+        else {
+          put.run(device,row.kind,row.record_id,row.revision,row.updated_at,JSON.stringify(row.record))
+          if (row.kind==='desktop_bill_payments') externalPayments.push(row.record)
+        }
         last=row.revision
       }
       if (last!==since) updateCursor.run(device,last)
@@ -56,6 +60,11 @@ function makeOnlineSync(folder,getDevice,changed,request=fetch,salesStore) {
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
+    }
+    if (salesStore?.applyExternalBillPayment) {
+      for (const payment of externalPayments) {
+        try { salesStore.applyExternalBillPayment(payment) } catch { /* ignore malformed/unmatched external payments */ }
+      }
     }
     return last
   }

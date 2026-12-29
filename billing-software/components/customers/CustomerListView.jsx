@@ -1,13 +1,21 @@
 'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Users, UserPlus, Phone, Mail, FileText, Eye, Search, AlertTriangle, CheckCircle2, TrendingUp, Receipt, PlusCircle, X, } from 'lucide-react';
 import { formatCurrency } from '@/lib/formatters';
 import { PaymentCollectionModal } from '@/components/billing/PaymentCollectionModal';
 import { PaginationControls } from '@/components/common/PaginationControls';
 export function CustomerListView({ initialCustomers, initialTotal, initialKpis, }) {
+    const router = useRouter();
     const [customers, setCustomers] = useState(initialCustomers);
     const [totalItems, setTotalItems] = useState(initialTotal ?? initialCustomers.length);
+    const [kpis, setKpis] = useState(initialKpis || {
+        totalCustomersCount: initialCustomers.length,
+        totalOutstandingCustomerDues: initialCustomers.reduce((sum, c) => sum + (c.invoices || []).reduce((s, inv) => s + (parseFloat(inv.balance_due || '0') || 0), 0), 0),
+        customersWithDuesCount: initialCustomers.filter((c) => (c.invoices || []).some((inv) => (parseFloat(inv.balance_due || '0') || 0) > 0)).length,
+        clearedCustomersCount: initialCustomers.filter((c) => !(c.invoices || []).some((inv) => (parseFloat(inv.balance_due || '0') || 0) > 0)).length,
+    });
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(25);
     const [searchTerm, setSearchTerm] = useState('');
@@ -17,6 +25,9 @@ export function CustomerListView({ initialCustomers, initialTotal, initialKpis, 
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const isFirstRender = useRef(true);
     const abortRef = useRef(null);
+    useEffect(() => {
+        if (initialKpis) setKpis(initialKpis);
+    }, [initialKpis]);
     const fetchCustomers = useCallback(async (targetPage, targetLimit, targetQ, targetFilter) => {
         abortRef.current?.abort();
         const controller = new AbortController();
@@ -75,18 +86,13 @@ export function CustomerListView({ initialCustomers, initialTotal, initialKpis, 
             hasDue: totalDue > 0,
         };
     });
-    const kpis = initialKpis || {
-        totalCustomersCount: customerStats.length,
-        totalOutstandingCustomerDues: customerStats.reduce((sum, c) => sum + c.totalDue, 0),
-        customersWithDuesCount: customerStats.filter((c) => c.hasDue).length,
-        clearedCustomersCount: customerStats.length - customerStats.filter((c) => c.hasDue).length,
-    };
     const handleOpenPayment = (customer) => {
         if (customer.dueInvoices && customer.dueInvoices.length > 0) {
             const inv = customer.dueInvoices[0];
             setCollectInvoice({
                 ...inv,
                 customers: {
+                    id: customer.id,
                     customer_name: customer.customer_name,
                     phone_number: customer.phone_number,
                 },
@@ -94,13 +100,32 @@ export function CustomerListView({ initialCustomers, initialTotal, initialKpis, 
             setIsPaymentModalOpen(true);
         }
     };
-    const handlePaymentSuccess = (updatedInvoice) => {
+    const handlePaymentSuccess = (updatedInvoice, receipt) => {
+        const updatedKey = updatedInvoice.rowKey ||
+            (updatedInvoice.desktop_source_id ? `${updatedInvoice.desktop_source_id}/${updatedInvoice.id}` : updatedInvoice.id);
+        const collected = Number(receipt?.amount || 0);
+        let customerCleared = false;
         setCustomers((prev) => prev.map((c) => {
             if (!c.invoices)
                 return c;
-            const updatedInvoices = c.invoices.map((inv) => inv.id === updatedInvoice.id ? { ...inv, ...updatedInvoice } : inv);
+            const prevDue = c.invoices.reduce((s, inv) => s + (parseFloat(inv.balance_due || '0') || 0), 0);
+            const updatedInvoices = c.invoices.map((inv) => {
+                const key = inv.rowKey || (inv.desktop_source_id ? `${inv.desktop_source_id}/${inv.id}` : inv.id);
+                return key === updatedKey ? { ...inv, ...updatedInvoice, desktop_source_id: inv.desktop_source_id, rowKey: inv.rowKey } : inv;
+            });
+            const nextDue = updatedInvoices.reduce((s, inv) => s + (parseFloat(inv.balance_due || '0') || 0), 0);
+            if (prevDue > 0 && nextDue <= 0) customerCleared = true;
             return { ...c, invoices: updatedInvoices };
         }));
+        if (collected > 0 && receipt?.created !== false) {
+            setKpis((prev) => ({
+                ...prev,
+                totalOutstandingCustomerDues: Math.max(0, Math.round((prev.totalOutstandingCustomerDues - collected) * 100) / 100),
+                customersWithDuesCount: customerCleared ? Math.max(0, prev.customersWithDuesCount - 1) : prev.customersWithDuesCount,
+                clearedCustomersCount: customerCleared ? prev.clearedCustomersCount + 1 : prev.clearedCustomersCount,
+            }));
+        }
+        router.refresh();
     };
     const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
     return (<div className="space-y-6">

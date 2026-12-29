@@ -333,10 +333,22 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
             const confirmed = synced?.get(bill.request_id);
             if (confirmed) {
                 toast.success(`Bill generated: ${confirmed.invoice_number}`);
+                const canonicalCustomer = confirmed.customer || customer;
+                setCustomer((prev) => ({
+                    ...prev,
+                    id: canonicalCustomer.id || confirmed.invoice?.customer_id || prev.id,
+                    customer_name: canonicalCustomer.customer_name || prev.customer_name,
+                    phone_number: canonicalCustomer.phone_number || prev.phone_number,
+                    alt_phone_number: canonicalCustomer.alt_phone_number || prev.alt_phone_number,
+                    email: canonicalCustomer.email || prev.email,
+                    address: canonicalCustomer.address || prev.address,
+                    gstin: canonicalCustomer.gstin || prev.gstin,
+                }));
                 setGeneratedInvoice({
-                    ...confirmed.invoice,
                     ...confirmed.invoice.invoice_snapshot,
-                    customer,
+                    ...confirmed.invoice,
+                    customer: canonicalCustomer,
+                    customers: canonicalCustomer,
                 });
             }
             else {
@@ -467,7 +479,8 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
                   <Phone className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
                   <input type="tel" value={customer.phone_number} onChange={(e) => {
             const val = e.target.value;
-            setCustomer({ ...customer, phone_number: val });
+            setCustomer({ ...customer, id: '', phone_number: val });
+            setCustomerFound(false);
             searchCustomer(val);
         }} onFocus={() => {
             if (customer.phone_number.trim() || customer.customer_name.trim()) {
@@ -487,7 +500,8 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
                 </label>
                 <input type="text" value={customer.customer_name} onChange={(e) => {
             const val = e.target.value;
-            setCustomer({ ...customer, customer_name: val });
+            setCustomer({ ...customer, id: '', customer_name: val });
+            setCustomerFound(false);
             searchCustomer(val);
         }} onFocus={() => {
             if (customer.customer_name.trim()) {

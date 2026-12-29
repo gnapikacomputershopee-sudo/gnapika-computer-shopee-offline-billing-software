@@ -2,7 +2,20 @@
 import { NextResponse } from 'next/server';
 import { supabaseService } from '@/lib/supabase';
 import { getCurrentUserContext } from '@/lib/auth';
+import { getDesktopBillsByCustomer } from '@/lib/billingRegister';
 export const dynamic = 'force-dynamic';
+
+function mergeCustomerInvoices(customers, desktopByCustomer) {
+    return (customers || []).map((c) => {
+        const desktopBills = desktopByCustomer.get(c.id) || [];
+        if (!desktopBills.length) return c;
+        const merged = [...(c.invoices || []), ...desktopBills].sort(
+            (a, b) => String(b.invoice_date || '').localeCompare(String(a.invoice_date || '')),
+        );
+        return { ...c, invoices: merged };
+    });
+}
+
 export async function GET(request) {
     try {
         const context = await getCurrentUserContext();
@@ -60,9 +73,16 @@ export async function GET(request) {
         if (paginated) {
             const from = (page - 1) * limit;
             const to = from + limit - 1;
-            // If filtering by DUE / CLEARED we find due customer IDs in parallel
+            const allCustomersRes = await supabaseService
+                .from('customers')
+                .select('id, customer_name, phone_number, alt_phone_number, email')
+                .eq('organization_id', context.organization_id)
+                .limit(1000);
+            const desktopByCustomer = await getDesktopBillsByCustomer(context.organization_id, allCustomersRes.data || []);
+
+            // If filtering by DUE / CLEARED we include both website and desktop dues
             if (filter === 'DUE' || filter === 'CLEARED') {
-                const [allCustomersRes, dueInvsRes] = await Promise.all([
+                const [filteredCustomersRes, dueInvsRes] = await Promise.all([
                     (() => {
                         let q = supabaseService
                             .from('customers')
@@ -84,7 +104,11 @@ export async function GET(request) {
                         .gt('balance_due', 0),
                 ]);
                 const dueIds = new Set((dueInvsRes.data || []).map((i) => i.customer_id));
-                const matched = (allCustomersRes.data || []).filter((c) => filter === 'DUE' ? dueIds.has(c.id) : !dueIds.has(c.id));
+                for (const [customerId, bills] of desktopByCustomer) {
+                    if (bills.some((b) => b.balance_due > 0)) dueIds.add(customerId);
+                }
+                const merged = mergeCustomerInvoices(filteredCustomersRes.data || [], desktopByCustomer);
+                const matched = merged.filter((c) => filter === 'DUE' ? dueIds.has(c.id) : !dueIds.has(c.id));
                 const total = matched.length;
                 const pageRows = matched.slice(from, to + 1);
                 return NextResponse.json({
@@ -114,7 +138,7 @@ export async function GET(request) {
                 throw error;
             const total = count || 0;
             return NextResponse.json({
-                data: customers || [],
+                data: mergeCustomerInvoices(customers || [], desktopByCustomer),
                 total,
                 page,
                 limit,
@@ -134,7 +158,8 @@ export async function GET(request) {
             .limit(100);
         if (error)
             throw error;
-        return NextResponse.json(customers || []);
+        const desktopByCustomer = await getDesktopBillsByCustomer(context.organization_id, customers || []);
+        return NextResponse.json(mergeCustomerInvoices(customers || [], desktopByCustomer));
     }
     catch (error) {
         return NextResponse.json({ error: error?.message || 'Internal Server Error' }, { status: 500 });

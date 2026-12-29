@@ -513,6 +513,38 @@ function openStore(path) {
       }))
     },
 
+    applyExternalBillPayment(entry) {
+      if (!entry || entry.source_id !== desktopSalesSource) return false
+      const paymentId = typeof entry.id === 'string' ? entry.id : ''
+      const invoiceId = typeof entry.invoice_id === 'string' ? entry.invoice_id : ''
+      const amountPaise = Number(entry.amount_paise)
+      if (!paymentId || !invoiceId || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) return false
+      const rawMethod = String(entry.payment_method || 'Cash').trim()
+      const method = rawMethod.toLowerCase() === 'bank transfer' ? 'Bank transfer'
+        : ['Cash','UPI','Card','Bank transfer'].includes(rawMethod) ? rawMethod
+        : 'Bank transfer'
+      const rawDate = String(entry.payment_date || '').slice(0, 10)
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : new Date().toISOString().slice(0, 10)
+      const account = moneyAccount(method)
+      return transaction(() => {
+        const exists = query('SELECT id FROM payment_records WHERE id=?').get(paymentId)
+        if (exists) return false
+        const row = query('SELECT * FROM invoices WHERE id=?').get(invoiceId)
+        if (!row) return false
+        const due = Math.max(0, Number(row.total) - Number(row.paid))
+        const applyAmount = Math.min(due, amountPaise)
+        if (applyAmount <= 0) return false
+        query('UPDATE invoices SET paid=paid+? WHERE id=?').run(applyAmount, invoiceId)
+        query('INSERT INTO payment_records VALUES (?,?,?,?,?,?)')
+          .run(paymentId, date, method, applyAmount, invoiceId, null)
+        post(date, 'Collection', row.number, row.customer, account, 'AR', applyAmount)
+        events.enqueue('invoice.payment_recorded', invoiceId, {
+          invoiceId, payment: { id: paymentId, date, method, amount: applyAmount }, source: 'website',
+        })
+        return true
+      })
+    },
+
     invoice,
     register: () => query(`SELECT ${invoiceSummary},${saleSearch} FROM invoices ORDER BY date DESC,rowid DESC`).all(),
     dBill,
