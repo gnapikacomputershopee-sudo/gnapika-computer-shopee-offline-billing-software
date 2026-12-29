@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url')
 const { passwordGate } = require('./password.cjs')
 const { desktopInvoiceHtml,desktopServiceSlipHtml,desktopQuotationHtml,desktopDBillHtml } = require('./invoice.cjs')
 const { makeBackup } = require('./cloud-backup.cjs')
+const { makeFileQueue } = require('./file-queue.cjs')
 const { makeOnlineSync } = require('./online-sync.cjs')
 const { WEBSITE_URL,websiteOrigin } = require('./website.cjs')
 const { openStore } = require('./store.cjs')
@@ -12,6 +13,7 @@ const { openStore } = require('./store.cjs')
 let window
 let store
 let cloudBackup
+let fileQueue
 let onlineSync
 if (!app.isPackaged) {
   app.setPath('userData',path.join(app.getPath('appData'),'gnapika-desk-offline-development'))
@@ -62,10 +64,23 @@ app.whenReady().then(() => {
       lock()
     }
   })
+  const websiteFile = path.join(dataPath,'website.txt')
+  function savedWebsite() {
+    try { return websiteOrigin(readFileSync(websiteFile,'utf8').trim()) } catch {
+      return app.isPackaged ? WEBSITE_URL : 'http://127.0.0.1:8787'
+    }
+  }
+  fileQueue = makeFileQueue(
+    dataPath,
+    () => cloudBackup?.device(),
+    savedWebsite,
+    status => { if (!contents.isDestroyed()) contents.send('desk:file-queue-status', status) }
+  )
   cloudBackup = makeBackup(store,dataPath,status => {
     if (!contents.isDestroyed()) contents.send('desk:backup-status',status)
-  })
+  }, fetch, { fileQueue, getApiUrl: savedWebsite })
   cloudBackup.schedule()
+  void fileQueue.run()
   onlineSync=makeOnlineSync(dataPath,cloudBackup.device,()=>{
     if (unlocked && !contents.isDestroyed()) contents.send('desk:online-records-changed')
   },fetch,store)
@@ -121,14 +136,27 @@ app.whenReady().then(() => {
   ipcMain.handle('desk:online-invoices',event=>allowed(event) && onlineSync.invoices())
   ipcMain.handle('desk:online-invoice',(event,id)=>allowed(event) && onlineSync.invoice(id))
   ipcMain.handle('desk:online-status',event=>allowed(event) && onlineSync.status())
-  ipcMain.handle('desk:online-reconnect',event=>{ if (allowed(event)) void onlineSync.run() })
+  ipcMain.handle('desk:online-reconnect',event=>{ if (allowed(event)) { void onlineSync.run(); void fileQueue.run() } })
   ipcMain.handle('desk:cloud-now',event => allowed(event) && cloudBackup.run())
-  const websiteFile = path.join(dataPath,'website.txt')
-  function savedWebsite() {
-    try { return websiteOrigin(readFileSync(websiteFile,'utf8').trim()) } catch {
-      return app.isPackaged ? WEBSITE_URL : 'http://127.0.0.1:8787'
+  ipcMain.handle('desk:file-queue-status',event => allowed(event) && fileQueue.status())
+  ipcMain.handle('desk:retry-file-uploads',event => allowed(event) && fileQueue.run())
+  ipcMain.handle('desk:attach-file', async (event, category, entityType, entityId) => {
+    if (!allowed(event)) return false
+    const allowedCategories = new Set(['purchase_attachment','repair_attachment'])
+    const allowedEntities = new Set(['purchase_receipt','service_job'])
+    if (!allowedCategories.has(category) || !allowedEntities.has(entityType) || !entityId) {
+      throw new Error('Select a valid attachment type and record.')
     }
-  }
+    const picked = await dialog.showOpenDialog(window, {
+      title: 'Attach file (queued offline if disconnected)',
+      properties: ['openFile'],
+      filters: [{ name: 'Documents & Images', extensions: ['pdf','jpg','jpeg','png','webp'] }],
+    })
+    if (picked.canceled || !picked.filePaths?.[0] || !allowed(event)) return false
+    const queued = fileQueue.enqueueFile({ category, entityType, entityId, sourcePath: picked.filePaths[0] })
+    void fileQueue.run()
+    return queued.item
+  })
   ipcMain.handle('desk:website-status',event => allowed(event) && savedWebsite())
   ipcMain.handle('desk:save-website',(event,value) => {
     if (!allowed(event)) return false
@@ -233,4 +261,4 @@ app.whenReady().then(() => {
   void window.loadFile(lockedPage)
 })
 app.on('window-all-closed', () => app.quit())
-app.on('will-quit', () => { onlineSync?.close(); cloudBackup?.close(); store?.close() })
+app.on('will-quit', () => { onlineSync?.close(); fileQueue?.close(); cloudBackup?.close(); store?.close() })

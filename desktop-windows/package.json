@@ -1,6 +1,6 @@
 {
   "name": "gnapika-desk-offline",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "Offline billing and accounts for Gnapika Computer Shopee",
   "author": {
@@ -32,6 +32,8 @@
       "icon.ico",
       "invoice.cjs",
       "cloud-backup.cjs",
+      "file-queue.cjs",
+      "booking-sync.cjs",
       "online-sync.cjs",
       "catalog-sync.cjs",
       "business-sync.cjs",

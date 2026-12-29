@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint app components lib proxy.js",
-    "test": "node tests/register.test.cjs && node tests/database.test.mjs && node --test tests/purchase-totals.test.mjs"
+    "test": "node tests/register.test.cjs && node tests/database.test.mjs && node --test tests/purchase-totals.test.mjs && node --test tests/r2-storage.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",

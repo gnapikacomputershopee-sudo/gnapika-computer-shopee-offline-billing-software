@@ -34,26 +34,82 @@ export async function GET(request) {
     const context = await owner();
     if (!context)
         return reply({ error: 'Owner access is required.' }, 403);
-    const device = z.string().uuid().safeParse(new URL(request.url).searchParams.get('device'));
+    const reqUrl = new URL(request.url);
+    const device = z.string().uuid().safeParse(reqUrl.searchParams.get('device'));
     if (!device.success)
         return reply({ error: 'Select a desktop.' }, 400);
+    const format = reqUrl.searchParams.get('format') || 'sqlite';
     const owned = await supabaseService.from('desktop_backup_devices').select('id')
         .eq('id', device.data).eq('organization_id', context.organization_id).maybeSingle();
     if (owned.error)
         return reply({ error: 'Could not look up this desktop.' }, 503);
     if (!owned.data)
         return reply({ error: 'Desktop not found.' }, 404);
-    const { data, error } = await supabaseService.from('desktop_backup_snapshots').select('payload,version')
+
+    // 1. Prefer verified private Cloudflare R2 backup if migration 022 is applied and R2 object exists.
+    const r2Lookup = await supabaseService
+        .from('file_objects')
+        .select('id,backup_version,object_key,original_filename,sha256,size_bytes')
+        .eq('organization_id', context.organization_id)
+        .eq('device_id', device.data)
+        .eq('category', 'desktop_backup')
+        .eq('storage_backend', 'cloudflare_r2')
+        .eq('status', 'ready')
+        .order('backup_version', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    const r2Row = !r2Lookup.error ? r2Lookup.data : null;
+
+    // 2. Compare with preserved legacy desktop_backup_snapshots so whichever is newest stays accessible.
+    const legacy = await supabaseService.from('desktop_backup_snapshots').select('payload,version')
         .eq('device_id', device.data).order('version', { ascending: false }).limit(1).maybeSingle();
-    if (error || !data)
-        return reply({ error: 'No backup is available yet.' }, error ? 503 : 404);
+
+    const r2Version = r2Row ? Number(r2Row.backup_version ?? -1) : -1;
+    const legacyVersion = (!legacy.error && legacy.data) ? Number(legacy.data.version ?? -1) : -1;
+
+    if (r2Row && r2Version >= legacyVersion) {
+        try {
+            const { createPresignedR2Url, getR2ObjectBuffer, computeSha256Hex, safeContentDisposition } = await import('@/lib/cloudflareStorage');
+            if (format === 'signed') {
+                const signed = createPresignedR2Url({
+                    method: 'GET',
+                    key: r2Row.object_key,
+                    expiresSeconds: 120,
+                    responseContentDisposition: safeContentDisposition(r2Row.original_filename, false),
+                    responseContentType: 'application/gzip',
+                });
+                return reply({ downloadUrl: signed.url, version: r2Version, storageBackend: 'cloudflare_r2', expiresInSeconds: signed.expiresInSeconds });
+            }
+            const obj = await getR2ObjectBuffer(r2Row.object_key);
+            if (computeSha256Hex(obj.buffer) !== r2Row.sha256) {
+                throw new Error('Checksum mismatch');
+            }
+            const bytes = gunzipSync(obj.buffer, { maxOutputLength: 64 * 1024 * 1024 });
+            if (bytes.subarray(0, 16).toString() !== 'SQLite format 3\0')
+                throw new Error('Invalid SQLite snapshot');
+            return new NextResponse(new Uint8Array(bytes), { headers: {
+                    'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream',
+                    'Content-Disposition': `attachment; filename="gnapika-backup-${r2Version}.sqlite"`,
+                    'X-Backup-Storage': 'cloudflare_r2',
+                } });
+        }
+        catch {
+            if (!legacy.data)
+                return reply({ error: 'This R2 snapshot could not be opened.' }, 422);
+        }
+    }
+
+    if (legacy.error || !legacy.data)
+        return reply({ error: 'No backup is available yet.' }, legacy.error ? 503 : 404);
     try {
-        const bytes = gunzipSync(Buffer.from(data.payload, 'base64'), { maxOutputLength: 64 * 1024 * 1024 });
+        const bytes = gunzipSync(Buffer.from(legacy.data.payload, 'base64'), { maxOutputLength: 64 * 1024 * 1024 });
         if (bytes.subarray(0, 16).toString() !== 'SQLite format 3\0')
             throw new Error('Invalid SQLite snapshot');
         return new NextResponse(new Uint8Array(bytes), { headers: {
                 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream',
-                'Content-Disposition': `attachment; filename="gnapika-backup-${data.version}.sqlite"`,
+                'Content-Disposition': `attachment; filename="gnapika-backup-${legacy.data.version}.sqlite"`,
+                'X-Backup-Storage': 'supabase_legacy',
             } });
     }
     catch {

@@ -5,6 +5,7 @@ import { ArrowLeft, Printer, Share2, Building2, Calendar, Barcode, CheckCircle2,
 import { SHOP_DETAILS, formatCurrency, numberToWordsRupees } from '@/lib/formatters';
 import { printPurchaseInvoice } from '@/lib/purchaseInvoicePrinter';
 import { ShareModal } from '@/components/common/ShareModal';
+import { FileAttachments } from '@/components/common/FileAttachments';
 export function PurchaseInvoiceDetailView({ purchase }) {
     const [isShareModalOpen, setIsShareModalOpen] = useState(false);
     const snapshot = purchase.invoice_snapshot || purchase;
@@ -206,6 +207,14 @@ export function PurchaseInvoiceDetailView({ purchase }) {
           </div>
         </div>
       </div>
+
+      {/* Private Cloudflare R2 Purchase Attachments */}
+      <FileAttachments
+        category="purchase_attachment"
+        entityType="purchase_receipt"
+        entityId={purchase.id}
+        title="Purchase Bill Attachments"
+      />
 
       {/* Share Modal (WhatsApp & Email) */}
       <ShareModal isOpen={isShareModalOpen} onClose={() => setIsShareModalOpen(false)} data={{

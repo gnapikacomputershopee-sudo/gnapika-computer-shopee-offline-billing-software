@@ -7,6 +7,7 @@ import { PrintServiceInvoiceButton } from '@/components/services/PrintServiceInv
 import { ShareServiceButton } from '@/components/services/ShareServiceButton';
 import { ServiceBillingCard } from '@/components/services/ServiceBillingCard';
 import { ServiceStatusAdvancer } from '@/components/services/ServiceStatusAdvancer';
+import { FileAttachments } from '@/components/common/FileAttachments';
 import { extractAccessories, cleanProblemDescription } from '@/lib/serviceHelpers';
 import { ArrowLeft, Laptop, CheckCircle2, Clock, FileText, } from 'lucide-react';
 export default async function ServiceDetailPage({ params: routeParams }) {
@@ -218,6 +219,14 @@ export default async function ServiceDetailPage({ params: routeParams }) {
                 </div>))}
             </div>
           </div>
+
+          <FileAttachments
+            category="repair_attachment"
+            entityType="service_job"
+            entityId={service.id}
+            title="Repair Attachments"
+            accept=".pdf,image/jpeg,image/png,image/webp,audio/webm,audio/mpeg"
+          />
         </div>
 
         {/* Right Col: Status Control */}

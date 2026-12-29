@@ -25,5 +25,9 @@ contextBridge.exposeInMainWorld('desk', {
   reconnect: ()=>ipcRenderer.invoke('desk:online-reconnect'),
   onOnlineRecords: callback=>ipcRenderer.on('desk:online-records-changed',()=>callback()),
   onBackup: callback => ipcRenderer.on('desk:backup-status',(_event,status) => callback(status)),
+  fileQueueStatus: () => ipcRenderer.invoke('desk:file-queue-status'),
+  attachFile: (category,entityType,entityId) => ipcRenderer.invoke('desk:attach-file',category,entityType,entityId),
+  retryFileUploads: () => ipcRenderer.invoke('desk:retry-file-uploads'),
+  onFileQueue: callback => ipcRenderer.on('desk:file-queue-status',(_event,status) => callback(status)),
   backup: () => ipcRenderer.invoke('desk:backup'),
 })

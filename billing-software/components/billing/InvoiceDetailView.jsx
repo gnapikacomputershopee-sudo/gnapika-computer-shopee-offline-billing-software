@@ -54,7 +54,7 @@ export function InvoiceDetailView({ invoice }) {
             </button>)}
           <button type="button" onClick={() => printTaxInvoice(inv)} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 transition shadow-xs cursor-pointer">
             <Printer className="w-4 h-4 text-primary"/>
-            <span>Print Invoice</span>
+            <span>Print / Save PDF</span>
           </button>
           <button type="button" onClick={() => setIsShareModalOpen(true)} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-primary text-white hover:bg-primary/90 transition shadow-xs cursor-pointer" title="Share via WhatsApp or Email">
             <Share2 className="w-4 h-4"/>
