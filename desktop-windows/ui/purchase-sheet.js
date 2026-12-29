@@ -353,13 +353,19 @@ function refreshPurchaseTotals() {
     const output = row.querySelector('output')
     output.textContent='—'
     if (!line) continue
-    units+=Number.isSafeInteger(line.quantity) && line.quantity>0 ? line.quantity : 0
+    const validQty = Number.isSafeInteger(line.quantity) && line.quantity>0 && line.quantity<=10000
+    const validCost = Number.isSafeInteger(line.unitCost) && line.unitCost>=0 && line.unitCost<=100000000
+    const validTax = [line.cgst,line.sgst,line.igst].every(rate=>Number.isSafeInteger(rate) && rate>=0) &&
+      !(line.igst && (line.cgst || line.sgst)) && line.cgst+line.sgst+line.igst<=10000
+    units+=validQty ? line.quantity : 0
     count++
-    if (purchaseLineError(line)) continue
+    if (!validQty || !validCost || !validTax) continue
     const amounts=purchaseLineAmounts(line.quantity,line.unitCost,line.cgst,line.sgst,line.igst)
     taxable+=amounts.taxable
     tax+=amounts.tax
     output.textContent=money(amounts.taxable+amounts.tax)
+    const err = purchaseLineError(line)
+    output.title = err ? err[1] : ''
   }
   const total=taxable+tax
   const paid=id('purchase-form').elements.paid

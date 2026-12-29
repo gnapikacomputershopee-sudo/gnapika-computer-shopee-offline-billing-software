@@ -167,3 +167,53 @@ test('product details and warranty are validated and the invoice preserves its w
     assert.equal(shop.products()[0].warrantyMonths,3)
   } finally { shop.close() }
 })
+
+test('sell() merges duplicate product rows with different serials into one consolidated row',()=>{
+  const shop=openStore(':memory:')
+  try {
+    const date='2026-12-26'
+    const purchase=shop.savePurchase({date,reference:'MERGE-SERIAL-TEST',supplier:'Sample supplier',
+      lines:[{name:'barcode scanner',sku:'SCAN-1',hsn:'84716060',quantity:2,unitCost:45000,serials:['ZAX0GA012357','8906108617534']}]})
+    const productId=purchase.lines[0].productId
+    const sale=shop.sell({date,customer:'Walk-in customer',method:'Cash',items:[
+      {productId,quantity:1,price:60000,discount:0,tax:1800,serials:['ZAX0GA012357']},
+      {productId,quantity:1,price:60000,discount:0,tax:1800,serials:['8906108617534']},
+    ]})
+    assert.equal(sale.lines.length,1)
+    assert.equal(sale.lines[0].quantity,2)
+    assert.deepEqual(sale.lines[0].serials,['ZAX0GA012357','8906108617534'])
+    assert.equal(sale.lines[0].taxable,120000)
+    assert.equal(sale.lines[0].cgst,10800)
+    assert.equal(sale.lines[0].sgst,10800)
+    assert.equal(sale.total,141600)
+    assert.equal(shop.products()[0].stock,0)
+    assert.equal(shop.availableSerials(productId).length,0)
+  } finally { shop.close() }
+})
+
+test('sell() breaks down GST-inclusive rates into exact taxable, CGST, SGST, and total paise',()=>{
+  const shop=openStore(':memory:')
+  try {
+    const date='2026-12-26'
+    const exact=shop.sell({date,customer:'Walk-in customer',method:'Cash',priceMode:'inclusive',items:[
+      {description:'Barcode scanner',quantity:1,price:70800,discount:0,tax:1800},
+    ]})
+    assert.equal(exact.priceMode,'inclusive')
+    assert.equal(exact.lines[0].enteredPrice,70800)
+    assert.equal(exact.lines[0].price,60000)
+    assert.equal(exact.lines[0].taxable,60000)
+    assert.equal(exact.lines[0].cgst,5400)
+    assert.equal(exact.lines[0].sgst,5400)
+    assert.equal(exact.subtotal,60000)
+    assert.equal(exact.tax,10800)
+    assert.equal(exact.total,70800)
+
+    const odd=shop.sell({date,customer:'Walk-in customer',method:'Cash',priceMode:'inclusive',items:[
+      {description:'Cable',quantity:1,price:10000,discount:0,tax:1800},
+    ]})
+    assert.equal(odd.lines[0].cgst,odd.lines[0].sgst)
+    assert.equal(odd.lines[0].taxable + odd.lines[0].cgst + odd.lines[0].sgst,10000)
+    assert.equal(odd.total,10000)
+  } finally { shop.close() }
+})
+

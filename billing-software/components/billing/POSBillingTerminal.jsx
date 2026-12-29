@@ -61,6 +61,7 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
     const productInputRef = useRef(null);
     // Cart State
     const [cart, setCart] = useState([]);
+    const [priceMode, setPriceMode] = useState('exclusive');
     const [serviceCharge, setServiceCharge] = useState(0);
     const [serviceChargeDesc, setServiceChargeDesc] = useState('Service Charge');
     const [paymentMethod, setPaymentMethod] = useState('Cash');
@@ -198,23 +199,73 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
         }
         return '';
     };
-    // Add Product to Cart (Allows duplicate barcode scan to increment quantity)
-    const addToCart = (product, customPrice) => {
+    const computeAmountBreakdown = (amountRupees, gstRate = 18, mode = priceMode) => {
+        const amountPaise = Math.max(0, Math.round((Number(amountRupees) || 0) * 100));
+        const rateBps = Math.round((Number(gstRate) || 0) * 100);
+        if (mode === 'inclusive' && rateBps > 0) {
+            const basePaise = Number((BigInt(amountPaise) * 10000n + BigInt(10000 + rateBps) / 2n) / BigInt(10000 + rateBps));
+            const rawGstPaise = Math.max(0, amountPaise - basePaise);
+            const cgstPaise = Math.floor(rawGstPaise / 2);
+            const taxablePaise = amountPaise - 2 * cgstPaise;
+            return {
+                taxable: taxablePaise / 100,
+                cgst: cgstPaise / 100,
+                sgst: cgstPaise / 100,
+                gst: (2 * cgstPaise) / 100,
+                lineTotal: amountPaise / 100,
+            };
+        }
+        const cgstPaise = Number((BigInt(amountPaise) * BigInt(rateBps) + 10000n) / 20000n);
+        return {
+            taxable: amountPaise / 100,
+            cgst: cgstPaise / 100,
+            sgst: cgstPaise / 100,
+            gst: (2 * cgstPaise) / 100,
+            lineTotal: (amountPaise + 2 * cgstPaise) / 100,
+        };
+    };
+    const toTaxableUnitPrice = (enteredRate, gstRate = 18, mode = priceMode) => {
+        const rate = Number(enteredRate) || 0;
+        if (mode === 'inclusive' && gstRate > 0) {
+            return Math.round((rate / (1 + gstRate / 100)) * 10000) / 10000;
+        }
+        return rate;
+    };
+    const mergeSerialNumbers = (existing, incoming) => {
+        const seen = new Set();
+        const result = [];
+        for (const raw of [existing, incoming]) {
+            if (!raw) continue;
+            for (const part of String(raw).split(',')) {
+                const trimmed = part.trim();
+                const lower = trimmed.toLowerCase();
+                if (trimmed && !seen.has(lower)) {
+                    seen.add(lower);
+                    result.push(trimmed);
+                }
+            }
+        }
+        return result.join(', ');
+    };
+    // Add Product to Cart (Allows duplicate barcode scan to increment quantity and merge serials)
+    const addToCart = (product, customPrice, serialNumber) => {
         const itemPrice = customPrice !== undefined ? customPrice : extractProductPrice(product);
         const hsnCode = extractProductHsn(product);
         const existingIndex = cart.findIndex((item) => item.product_id === product.id);
         if (existingIndex > -1) {
             const updated = [...cart];
+            updated[existingIndex] = { ...updated[existingIndex] };
             updated[existingIndex].quantity += 1;
             if (!updated[existingIndex].hsn_code && hsnCode) updated[existingIndex].hsn_code = hsnCode;
-            const taxable = Math.max(0, updated[existingIndex].quantity * updated[existingIndex].unit_price - (updated[existingIndex].discount || 0));
-            updated[existingIndex].line_total = Math.round(taxable * 1.18 * 100) / 100;
+            const mergedSerial = mergeSerialNumbers(updated[existingIndex].serial_number, serialNumber);
+            if (mergedSerial) updated[existingIndex].serial_number = mergedSerial;
+            const enteredAmount = Math.max(0, updated[existingIndex].quantity * updated[existingIndex].unit_price - (updated[existingIndex].discount || 0));
+            updated[existingIndex].line_total = computeAmountBreakdown(enteredAmount, 18, priceMode).lineTotal;
             setCart(updated);
             playSound(true);
             toast.success(`Incremented "${product.name}" quantity to ${updated[existingIndex].quantity}`);
         }
         else {
-            const taxable = itemPrice;
             setCart([
                 ...cart,
                 {
@@ -222,10 +273,11 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
                     name: product.name,
                     sku: product.sku,
                     hsn_code: hsnCode || undefined,
+                    serial_number: serialNumber ? String(serialNumber).trim() : undefined,
                     unit_price: itemPrice,
                     quantity: 1,
                     discount: 0,
-                    line_total: Math.round(taxable * 1.18 * 100) / 100,
+                    line_total: computeAmountBreakdown(itemPrice, 18, priceMode).lineTotal,
                 },
             ]);
             playSound(true);
@@ -282,30 +334,32 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
             return;
         }
         const updated = [...cart];
-        updated[index].quantity = qty;
-        const taxable = Math.max(0, qty * updated[index].unit_price - (updated[index].discount || 0));
-        updated[index].line_total = Math.round(taxable * 1.18 * 100) / 100;
+        updated[index] = { ...updated[index], quantity: qty };
+        const enteredAmount = Math.max(0, qty * updated[index].unit_price - (updated[index].discount || 0));
+        updated[index].line_total = computeAmountBreakdown(enteredAmount, 18, priceMode).lineTotal;
         setCart(updated);
     };
     const updatePrice = (index, price) => {
         const updated = [...cart];
-        updated[index].unit_price = price;
-        const taxable = Math.max(0, updated[index].quantity * price - (updated[index].discount || 0));
-        updated[index].line_total = Math.round(taxable * 1.18 * 100) / 100;
+        updated[index] = { ...updated[index], unit_price: price };
+        const enteredAmount = Math.max(0, updated[index].quantity * price - (updated[index].discount || 0));
+        updated[index].line_total = computeAmountBreakdown(enteredAmount, 18, priceMode).lineTotal;
         setCart(updated);
     };
     const removeItem = (index) => {
         setCart(cart.filter((_, i) => i !== index));
     };
-    // --- Taxable Pricing & GST Calculations ---
-    // Unit price and service charge are taxable amounts
-    // taxable = (unit_price * qty) - discount
-    // GST 18% (9% CGST + 9% SGST) added on top
-    const productsTaxable = cart.reduce((sum, it) => sum + Math.max(0, it.unit_price * it.quantity - (it.discount || 0)), 0);
+    // --- Taxable Pricing & GST Calculations (supports Exclusive + GST and Inclusive incl. GST) ---
+    const cartBreakdowns = cart.map((it) => {
+        const enteredAmount = Math.max(0, it.unit_price * it.quantity - (it.discount || 0));
+        return computeAmountBreakdown(enteredAmount, 18, priceMode);
+    });
+    const productsTaxable = Math.round(cartBreakdowns.reduce((sum, b) => sum + b.taxable, 0) * 100) / 100;
     const numServiceCharge = Math.max(0, parseFloat(serviceCharge) || 0);
-    const subtotal = Math.round((productsTaxable + numServiceCharge) * 100) / 100;
-    const cgstAmount = Math.round(subtotal * 0.09 * 100) / 100;
-    const sgstAmount = Math.round(subtotal * 0.09 * 100) / 100;
+    const serviceBreakdown = computeAmountBreakdown(numServiceCharge, 18, priceMode);
+    const subtotal = Math.round((productsTaxable + serviceBreakdown.taxable) * 100) / 100;
+    const cgstAmount = Math.round((cartBreakdowns.reduce((sum, b) => sum + b.cgst, 0) + serviceBreakdown.cgst) * 100) / 100;
+    const sgstAmount = Math.round((cartBreakdowns.reduce((sum, b) => sum + b.sgst, 0) + serviceBreakdown.sgst) * 100) / 100;
     const totalGst = Math.round((cgstAmount + sgstAmount) * 100) / 100;
     const grandTotal = Math.round((subtotal + totalGst) * 100) / 100;
     // Effective Payment & Due Calculations
@@ -330,13 +384,26 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
         submitLock.current = true;
         setSubmitting(true);
         try {
+            const payloadItems = cart.map((item, idx) => {
+                const breakdown = cartBreakdowns[idx];
+                const taxableUnit = toTaxableUnitPrice(item.unit_price, 18, priceMode);
+                const taxableDiscount = priceMode === 'inclusive'
+                    ? toTaxableUnitPrice(item.discount || 0, 18, priceMode)
+                    : (item.discount || 0);
+                return {
+                    ...item,
+                    unit_price: taxableUnit,
+                    discount: taxableDiscount,
+                    line_total: breakdown.lineTotal,
+                };
+            });
             const bill = {
                 ...billingScope,
                 request_id: crypto.randomUUID(),
                 issued_at: new Date().toISOString(),
                 customer,
-                items: cart,
-                service_charge: numServiceCharge,
+                items: payloadItems,
+                service_charge: serviceBreakdown.taxable,
                 service_charge_description: serviceChargeDesc,
                 amount_paid: effectiveAmountPaid,
                 payment_method: paymentModeType === 'credit' ? 'Due / Credit' : paymentMethod,
@@ -380,6 +447,7 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
     const resetForm = () => {
         setGeneratedInvoice(null);
         setCart([]);
+        setPriceMode('exclusive');
         setServiceCharge(0);
         setServiceChargeDesc('Service Charge');
         setPaymentModeType('full');
@@ -633,13 +701,27 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
 
           {/* Cart Table */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap justify-between items-center gap-3">
               <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-white">
                 Items in Cart ({cart.length})
               </h3>
-              {cart.length > 0 && (<button type="button" onClick={() => setCart([])} className="text-xs text-rose-500 hover:text-rose-600 font-semibold">
-                  Clear Cart
-                </button>)}
+              <div className="flex items-center gap-3">
+                <div className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">
+                  <button type="button" onClick={() => setPriceMode('exclusive')} className={`px-2.5 py-1 rounded-md transition cursor-pointer ${priceMode === 'exclusive'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold'
+                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}`}>
+                    Exclusive (+GST)
+                  </button>
+                  <button type="button" onClick={() => setPriceMode('inclusive')} className={`px-2.5 py-1 rounded-md transition cursor-pointer ${priceMode === 'inclusive'
+                ? 'bg-primary text-white shadow-xs font-bold'
+                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}`}>
+                    Inclusive (incl. GST)
+                  </button>
+                </div>
+                {cart.length > 0 && (<button type="button" onClick={() => setCart([])} className="text-xs text-rose-500 hover:text-rose-600 font-semibold cursor-pointer">
+                    Clear Cart
+                  </button>)}
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -648,9 +730,9 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
                   <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 font-semibold uppercase">
                     <th className="p-3 pl-4">Product Name</th>
                     <th className="p-3">SKU</th>
-                    <th className="p-3 text-right">Taxable Rate (₹)</th>
+                    <th className="p-3 text-right">{priceMode === 'inclusive' ? 'Rate incl. GST (₹)' : 'Taxable Rate (₹)'}</th>
                     <th className="p-3 text-center">Qty</th>
-                    <th className="p-3 text-right">Line Total (+18% GST)</th>
+                    <th className="p-3 text-right">{priceMode === 'inclusive' ? 'Line Total (incl. GST)' : 'Line Total (+18% GST)'}</th>
                     <th className="p-3 pr-4 text-right">Action</th>
                   </tr>
                 </thead>
@@ -659,9 +741,15 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
                       <td colSpan={6} className="p-8 text-center text-slate-400">
                         Scan barcodes or search products above to add items to this bill.
                       </td>
-                    </tr>) : (cart.map((item, idx) => (<tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
+                    </tr>) : (cart.map((item, idx) => {
+                const breakdown = cartBreakdowns[idx];
+                return (<tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
                         <td className="p-3 pl-4 font-semibold text-slate-900 dark:text-white">
-                          {item.name}
+                          <div>{item.name}</div>
+                          {item.serial_number && (<div className="text-[10px] font-mono text-slate-400 mt-0.5">S.NO: {item.serial_number}</div>)}
+                          {priceMode === 'inclusive' && (<div className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+                              Base: ₹{breakdown.taxable.toFixed(2)} + CGST ₹{breakdown.cgst.toFixed(2)} + SGST ₹{breakdown.sgst.toFixed(2)}
+                            </div>)}
                         </td>
                         <td className="p-3 font-mono text-slate-400">{item.sku}</td>
                         <td className="p-3 text-right">
@@ -679,14 +767,15 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
                           </div>
                         </td>
                         <td className="p-3 text-right font-mono font-bold text-slate-900 dark:text-white">
-                          ₹{item.line_total.toFixed(2)}
+                          ₹{breakdown.lineTotal.toFixed(2)}
                         </td>
                         <td className="p-3 pr-4 text-right">
                           <button type="button" onClick={() => removeItem(idx)} className="text-red-500 hover:text-red-700 p-1 rounded-md">
                             <Trash2 className="w-4 h-4"/>
                           </button>
                         </td>
-                      </tr>)))}
+                      </tr>);
+            }))}
                 </tbody>
               </table>
             </div>
@@ -696,11 +785,22 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
         {/* Right Column: Billing Summary & Payment */}
         <div className="lg:col-span-4 sticky top-20">
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 shadow-md space-y-6">
-            <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                Billing Summary
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">+18% GST (9% CGST + 9% SGST) added to taxable amounts</p>
+            <div className="border-b border-slate-100 dark:border-slate-800 pb-4 flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Billing Summary
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {priceMode === 'inclusive'
+                ? 'Rates include 18% GST — broken down into Base + CGST + SGST'
+                : '+18% GST (9% CGST + 9% SGST) added to taxable amounts'}
+                </p>
+              </div>
+              <span className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold uppercase ${priceMode === 'inclusive'
+                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                {priceMode === 'inclusive' ? 'Incl. GST' : 'Excl. GST'}
+              </span>
             </div>
 
             {/* Calculations Breakdown */}
@@ -714,9 +814,9 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
               {numServiceCharge > 0 && (<div className="flex justify-between text-primary font-semibold">
                   <span className="flex items-center gap-1">
                     <Wrench className="w-3.5 h-3.5"/>
-                    <span>{serviceChargeDesc || 'Service Charge'}:</span>
+                    <span>{serviceChargeDesc || 'Service Charge'}{priceMode === 'inclusive' ? ' (Base)' : ''}:</span>
                   </span>
-                  <span className="font-mono font-bold">+₹{numServiceCharge.toFixed(2)}</span>
+                  <span className="font-mono font-bold">+₹{serviceBreakdown.taxable.toFixed(2)}</span>
                 </div>)}
               <div className="flex justify-between text-xs">
                 <span>Total Taxable Subtotal:</span>
@@ -747,7 +847,7 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <Wrench className="w-3.5 h-3.5 text-primary"/>
-                  <span>Service / Labor Charge</span>
+                  <span>Service / Labor Charge {priceMode === 'inclusive' ? '(incl. GST)' : ''}</span>
                 </label>
                 {serviceCharge > 0 && (<button type="button" onClick={() => {
                 setServiceCharge(0);

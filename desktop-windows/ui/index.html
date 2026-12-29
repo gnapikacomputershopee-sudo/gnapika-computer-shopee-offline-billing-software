@@ -90,6 +90,7 @@
               <label>Date<input name="date" type="date" required></label>
               <label>Reference (optional)<input name="billReference" maxlength="80" placeholder="Order or job number"></label>
               <label id="counter-tax-mode">Tax<select name="taxMode"><option value="local">CGST + SGST</option><option value="igst">IGST</option></select></label>
+              <label id="counter-price-mode">Rate entry<select name="priceMode"><option value="exclusive">Exclusive (+ GST)</option><option value="inclusive">Inclusive (incl. GST)</option></select></label>
               <label id="supply-state" hidden>Place of supply / State<input name="supplyState" maxlength="100"></label>
               <label id="supply-code" hidden>State code<input name="supplyCode" maxlength="2" inputmode="numeric" pattern="[0-9]{2}"></label>
             </fieldset>

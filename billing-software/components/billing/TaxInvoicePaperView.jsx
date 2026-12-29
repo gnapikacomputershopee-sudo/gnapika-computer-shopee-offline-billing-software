@@ -91,50 +91,100 @@ export function TaxInvoicePaperView({ invoice }) {
         entry.totalTax += cgst + sgst + igst;
     };
 
-    const renderedItems = items.map((it, index) => {
+function normalizeText(value) {
+    return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function consolidateInvoiceItems(items, snapshotItems, integratedTax) {
+    const groups = new Map();
+    for (let index = 0; index < items.length; index++) {
+        const it = items[index] || {};
         const name = it.name || it.products?.name || 'Computer Hardware / Peripherals';
         const sku = it.sku || it.products?.sku || '';
-        const serial = it.serial_number || it.barcode_value || it.serial || '';
+        const serial = String(it.serial_number || it.barcode_value || it.serial || '').trim();
         const hsn = resolveItemHsn(it, snapshotItems, index);
         const qty = parseFloat(it.quantity) || 1;
         const rate = parseFloat(it.unit_price || it.unit_price_snapshot || 0);
         const discount = parseFloat(it.discount_applied || it.discount || 0);
-        const gross = rate * qty;
-        const taxable = Math.max(0, gross - discount);
         const gstRate = parseFloat(it.gstRate ?? it.gst_rate_snapshot ?? it.gst_rate ?? 18);
         const localRate = integratedTax ? 0 : gstRate / 2;
-        const cgstVal = it.cgst_snapshot ?? Math.round(taxable * (localRate / 100) * 100) / 100;
-        const sgstVal = it.sgst_snapshot ?? cgstVal;
-        const igstVal = it.igst_snapshot ?? (integratedTax ? Math.round(taxable * gstRate) / 100 : 0);
-        const lineTotal = Math.round((taxable + cgstVal + sgstVal + igstVal) * 100) / 100;
-        totalQty += qty;
-        totalGross += gross;
-        totalDisc += discount;
-        totalTaxable += taxable;
-        totalCgstVal += cgstVal;
-        totalSgstVal += sgstVal;
-        totalIgstVal += igstVal;
-        totalLineAmount += lineTotal;
-        trackTax(hsn, gstRate, qty, taxable, cgstVal, sgstVal, igstVal);
-        return {
-            index: index + 1,
-            name,
-            sku,
-            serial,
-            hsn,
-            qty,
-            rate,
-            gross,
-            discount,
-            taxable,
-            gstRate,
-            localRate,
-            cgstVal,
-            sgstVal,
-            igstVal,
-            lineTotal,
-        };
-    });
+        const gross = rate * qty;
+        const taxable = Math.max(0, gross - discount);
+        const rowCgst = it.cgst_snapshot != null ? parseFloat(it.cgst_snapshot) : Math.round(taxable * (localRate / 100) * 100) / 100;
+        const rowSgst = it.sgst_snapshot != null ? parseFloat(it.sgst_snapshot) : rowCgst;
+        const rowIgst = it.igst_snapshot != null ? parseFloat(it.igst_snapshot) : (integratedTax ? Math.round(taxable * gstRate) / 100 : 0);
+        const identity = it.product_id || sku || normalizeText(name);
+        const key = `${identity}|${hsn}|${rate.toFixed(4)}|${gstRate}`;
+        if (!groups.has(key)) {
+            groups.set(key, {
+                name,
+                sku,
+                hsn,
+                rate,
+                gstRate,
+                localRate,
+                qty: 0,
+                gross: 0,
+                discount: 0,
+                taxable: 0,
+                cgstVal: 0,
+                sgstVal: 0,
+                igstVal: 0,
+                serials: [],
+                serialSeen: new Set(),
+            });
+        }
+        const entry = groups.get(key);
+        entry.qty += qty;
+        entry.gross += gross;
+        entry.discount += discount;
+        entry.taxable += taxable;
+        entry.cgstVal += rowCgst;
+        entry.sgstVal += rowSgst;
+        entry.igstVal += rowIgst;
+        if (serial) {
+            for (const part of serial.split(',')) {
+                const trimmed = part.trim();
+                const lower = trimmed.toLowerCase();
+                if (trimmed && !entry.serialSeen.has(lower)) {
+                    entry.serialSeen.add(lower);
+                    entry.serials.push(trimmed);
+                }
+            }
+        }
+    }
+    return Array.from(groups.values()).map((entry, idx) => ({
+        index: idx + 1,
+        name: entry.name,
+        sku: entry.sku,
+        serial: entry.serials.join(', '),
+        hsn: entry.hsn,
+        qty: entry.qty,
+        rate: entry.rate,
+        gross: Math.round(entry.gross * 100) / 100,
+        discount: Math.round(entry.discount * 100) / 100,
+        taxable: Math.round(entry.taxable * 100) / 100,
+        gstRate: entry.gstRate,
+        localRate: entry.localRate,
+        cgstVal: Math.round(entry.cgstVal * 100) / 100,
+        sgstVal: Math.round(entry.sgstVal * 100) / 100,
+        igstVal: Math.round(entry.igstVal * 100) / 100,
+        lineTotal: Math.round((entry.taxable + entry.cgstVal + entry.sgstVal + entry.igstVal) * 100) / 100,
+    }));
+}
+
+    const renderedItems = consolidateInvoiceItems(items, snapshotItems, integratedTax);
+    for (const it of renderedItems) {
+        totalQty += it.qty;
+        totalGross += it.gross;
+        totalDisc += it.discount;
+        totalTaxable += it.taxable;
+        totalCgstVal += it.cgstVal;
+        totalSgstVal += it.sgstVal;
+        totalIgstVal += it.igstVal;
+        totalLineAmount += it.lineTotal;
+        trackTax(it.hsn, it.gstRate, it.qty, it.taxable, it.cgstVal, it.sgstVal, it.igstVal);
+    }
 
     if (serviceCharge > 0) {
         const sHsn = '998713';
@@ -273,7 +323,7 @@ export function TaxInvoicePaperView({ invoice }) {
 
               {/* Service Charge Row */}
               {serviceCharge > 0 && (<tr className="border-b border-black bg-transparent">
-                  <td className="border border-black p-1.5 text-center font-mono">{items.length + 1}</td>
+                  <td className="border border-black p-1.5 text-center font-mono">{renderedItems.length + 1}</td>
                   <td className="border border-black p-1.5">
                     <div className="font-bold text-amber-900 text-[11px]">{serviceChargeDesc}</div>
                     <div className="text-[9.5px] text-gray-500 font-mono">SAC: 998713 (Labor / Service)</div>

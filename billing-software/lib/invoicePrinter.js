@@ -84,10 +84,12 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
         entry.igst += igst;
         entry.totalTax += cgst + sgst + igst;
     };
-    const itemRowsHtml = items.map((it, index) => {
+    const consolidatedMap = new Map();
+    for (let index = 0; index < items.length; index++) {
+        const it = items[index] || {};
         const name = it.name || it.products?.name || 'Computer Hardware / Peripherals';
         const sku = it.sku || it.products?.sku || '';
-        const serial = it.serial_number || it.barcode_value || it.serial || '';
+        const serial = String(it.serial_number || it.barcode_value || it.serial || '').trim();
         const hsn = resolveItemHsn(it, index);
         const qty = parseFloat(it.quantity) || 1;
         const rate = parseFloat(it.unit_price || it.unit_price_snapshot || 0);
@@ -95,10 +97,55 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
         const gross = rate * qty;
         const taxable = Math.max(0, gross - discount);
         const gstRate = parseFloat(it.gst_rate_snapshot ?? it.gst_rate ?? 18);
-        const localRate = integratedTax ? 0 : gstRate/2;
-        const cgstVal = it.cgst_snapshot ?? Math.round(taxable * (localRate / 100) * 100) / 100;
-        const sgstVal = it.sgst_snapshot ?? cgstVal;
-        const igstVal = it.igst_snapshot ?? (integratedTax ? Math.round(taxable * gstRate) / 100 : 0);
+        const localRate = integratedTax ? 0 : gstRate / 2;
+        const rowCgst = it.cgst_snapshot != null ? parseFloat(it.cgst_snapshot) : Math.round(taxable * (localRate / 100) * 100) / 100;
+        const rowSgst = it.sgst_snapshot != null ? parseFloat(it.sgst_snapshot) : rowCgst;
+        const rowIgst = it.igst_snapshot != null ? parseFloat(it.igst_snapshot) : (integratedTax ? Math.round(taxable * gstRate) / 100 : 0);
+        const identity = it.product_id || sku || String(name).trim().toLowerCase().replace(/\s+/g, ' ');
+        const key = `${identity}|${hsn}|${rate.toFixed(4)}|${gstRate}`;
+        if (!consolidatedMap.has(key)) {
+            consolidatedMap.set(key, {
+                name, sku, hsn, rate, gstRate, localRate,
+                qty: 0, gross: 0, discount: 0, taxable: 0,
+                cgstVal: 0, sgstVal: 0, igstVal: 0,
+                serials: [], serialSeen: new Set(),
+            });
+        }
+        const entry = consolidatedMap.get(key);
+        entry.qty += qty;
+        entry.gross += gross;
+        entry.discount += discount;
+        entry.taxable += taxable;
+        entry.cgstVal += rowCgst;
+        entry.sgstVal += rowSgst;
+        entry.igstVal += rowIgst;
+        if (serial) {
+            for (const part of serial.split(',')) {
+                const trimmed = part.trim();
+                const lower = trimmed.toLowerCase();
+                if (trimmed && !entry.serialSeen.has(lower)) {
+                    entry.serialSeen.add(lower);
+                    entry.serials.push(trimmed);
+                }
+            }
+        }
+    }
+    const consolidatedItems = Array.from(consolidatedMap.values());
+    const itemRowsHtml = consolidatedItems.map((entry, index) => {
+        const name = entry.name;
+        const sku = entry.sku;
+        const serial = entry.serials.join(', ');
+        const hsn = entry.hsn;
+        const qty = entry.qty;
+        const rate = entry.rate;
+        const gross = Math.round(entry.gross * 100) / 100;
+        const discount = Math.round(entry.discount * 100) / 100;
+        const taxable = Math.round(entry.taxable * 100) / 100;
+        const gstRate = entry.gstRate;
+        const localRate = entry.localRate;
+        const cgstVal = Math.round(entry.cgstVal * 100) / 100;
+        const sgstVal = Math.round(entry.sgstVal * 100) / 100;
+        const igstVal = Math.round(entry.igstVal * 100) / 100;
         const lineTotal = Math.round((taxable + cgstVal + sgstVal + igstVal) * 100) / 100;
         totalQty += qty;
         totalGross += gross;
@@ -151,7 +198,7 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
         trackTax(sHsn,18,1,serviceTaxable,serviceCgst,serviceSgst,serviceIgst);
         serviceRowHtml = `
       <tr style="background: transparent;">
-        <td style="text-align: center;">${items.length + 1}</td>
+        <td style="text-align: center;">${consolidatedItems.length + 1}</td>
         <td>
           <div style="font-weight: 700; color: #8a3b0f;">${escapePrintText(serviceChargeDesc)}</div>
           <div style="font-size: 9px; color: #555;">Labor / Service Charges</div>

@@ -151,7 +151,10 @@ export function PurchaseHistoryView({ initialReceipts = [], suppliers = [], }) {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {paginatedReceipts.map((r) => (<tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
                     <td className="py-3.5 px-3 font-mono font-bold text-slate-900 dark:text-white">
-                      {r.receipt_number}
+                      <div>{r.receipt_number}</div>
+                      {r.desktop_source && (<span className="inline-block mt-0.5 font-sans font-semibold text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          Desktop{r.desktop_source_label ? ` · ${r.desktop_source_label}` : ''}
+                        </span>)}
                     </td>
 
                     {/* Company Name with Clickable History Trigger */}
@@ -193,12 +196,19 @@ export function PurchaseHistoryView({ initialReceipts = [], suppliers = [], }) {
 
                     {/* Total Amount */}
                     <td className="py-3.5 px-3 text-right font-bold text-slate-900 dark:text-white">
-                      {formatCurrency(r.totalAmount)}
+                      <div>{formatCurrency(r.totalAmount)}</div>
+                      {r.balance_due > 0 && (<div className="text-[10px] font-mono text-rose-600 dark:text-rose-400 font-semibold">
+                          Due: {formatCurrency(r.balance_due)}
+                        </div>)}
                     </td>
 
                     {/* Status */}
                     <td className="py-3.5 px-3 text-center">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 inline-flex items-center gap-1">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${r.status === 'UNPAID'
+                        ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
+                        : r.status === 'PARTIAL'
+                            ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                            : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'}`}>
                         <CheckCircle2 className="w-2.5 h-2.5"/>
                         <span>{r.status || 'RECEIVED'}</span>
                       </span>

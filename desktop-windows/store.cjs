@@ -387,6 +387,8 @@ function openStore(path) {
       const date = isoDate(input.date)
       const taxMode = input.taxMode ?? 'local'
       if (!['local','igst'].includes(taxMode)) throw new Error('Choose CGST + SGST or IGST.')
+      const priceMode = input.priceMode ?? 'exclusive'
+      if (!['exclusive','inclusive'].includes(priceMode)) throw new Error('Choose GST exclusive or inclusive rate.')
       const supplyState = taxMode==='igst' ? text(input.supplyState,'Place of supply',100) : ''
       const supplyCode = taxMode==='igst' ? text(input.supplyCode,'State code',2) : ''
       if (taxMode==='igst' && !/^\d{2}$/.test(supplyCode)) throw new Error('Enter a two-digit state code for the place of supply.')
@@ -403,7 +405,7 @@ function openStore(path) {
         const serviceJob = input.serviceId ? service(input.serviceId) : null
         if (serviceJob?.invoice_id) throw new Error('This service job already has an invoice.')
         if (serviceJob?.status==='Cancelled') throw new Error('This service job is cancelled.')
-        const lines = input.items.map(line => {
+        const rawLines = input.items.map(line => {
           let item = line.productId ? query('SELECT * FROM products WHERE id=?').get(line.productId) : null
           if (line.productId && !item) throw new Error('Product not found.')
           const quantity = integer(line.quantity, 'Quantity', 1, 10_000)
@@ -437,18 +439,46 @@ function openStore(path) {
             }
             if (!item) {
               const productId = randomUUID()
+              const baseUnit = priceMode==='inclusive' && rate>0 ? saleLineAmounts(1,price,0,rate,taxMode,priceMode).taxable : price
               item = query('INSERT INTO products(id,sku,name,barcode,price,tax) VALUES (?,?,?,?,?,?) RETURNING *')
-                .get(productId,'SALE-'+productId.toUpperCase(),name,barcode,price,rate)
+                .get(productId,'SALE-'+productId.toUpperCase(),name,barcode,baseUnit,rate)
               productsCreated.push(item)
             }
           }
           const description = item?.name || text(line.description, 'Service description')
-          const amounts = saleLineAmounts(quantity,price,discount,rate,taxMode)
+          const warranty=item?.warrantyMonths ? {provider:item.warrantyProvider,months:item.warrantyMonths,terms:item.warrantyTerms} : undefined
+          return { productId:item?.id,description,serials,sku:item?.sku || '',hsn:item?.hsn || '',quantity,price,discount,rate,warranty }
+        })
+        const merged = []
+        const mergedByKey = new Map()
+        for (const entry of rawLines) {
+          const key = entry.productId ? [entry.productId, entry.price, entry.rate, entry.description].join('|') : null
+          const existing = key ? mergedByKey.get(key) : null
+          if (existing) {
+            existing.quantity += entry.quantity
+            existing.discount += entry.discount
+            existing.serials.push(...entry.serials)
+          } else {
+            const copy = { ...entry, serials: [...entry.serials] }
+            merged.push(copy)
+            if (key) mergedByKey.set(key, copy)
+          }
+        }
+        const lines = merged.map(entry => {
+          const amounts = saleLineAmounts(entry.quantity,entry.price,entry.discount,entry.rate,taxMode,priceMode)
           subtotal += amounts.taxable
           tax += amounts.gst
-          const warranty=item?.warrantyMonths ? {provider:item.warrantyProvider,months:item.warrantyMonths,terms:item.warrantyTerms} : undefined
-          return { productId:item?.id,description,serial:serials[0] || '',serials,sku:item?.sku || '',hsn:item?.hsn || '',
-            quantity,price,discount,rate,warranty,...amounts }
+          const displayUnitRate = priceMode==='inclusive' && entry.rate>0 && entry.quantity>0
+            ? (entry.discount > 0
+                ? Number((BigInt(entry.price) * 10000n + BigInt(10000 + entry.rate) / 2n) / BigInt(10000 + entry.rate))
+                : Math.round(amounts.taxable / entry.quantity))
+            : entry.price
+          return {
+            productId:entry.productId,description:entry.description,serial:entry.serials[0] || '',serials:entry.serials,
+            sku:entry.sku,hsn:entry.hsn,quantity:entry.quantity,price:displayUnitRate,
+            ...(priceMode==='inclusive' ? { enteredPrice:entry.price, priceMode } : {}),
+            discount:entry.discount,rate:entry.rate,warranty:entry.warranty,...amounts,
+          }
         })
         const total = subtotal + tax
         const paid = integer(input.paid ?? total, 'Amount received', 0, total)
@@ -463,7 +493,7 @@ function openStore(path) {
         const { name:customer,...billing } = customers.forSale(input)
         query('INSERT INTO invoices VALUES (?,?,?,?,?,?,?,?,?)')
           .run(id, number, date, customer, subtotal, tax, total, paid, JSON.stringify({
-            lines, ...billing, method, taxMode, supplyState, supplyCode, billReference, issuedAt:date + 'T' + new Date().toTimeString().slice(0,8),
+            lines, ...billing, method, taxMode, priceMode, supplyState, supplyCode, billReference, issuedAt:date + 'T' + new Date().toTimeString().slice(0,8),
           }))
         const stockByProduct = new Map()
         for (const {serials,quantity,productId,description} of lines) {

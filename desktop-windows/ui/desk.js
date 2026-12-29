@@ -154,11 +154,12 @@ async function page(name, showNotice = true) {
 function cartTotals() {
   const areas = new Map()
   const sums = {subtotal:0,tax:0,total:0,cgst:0,sgst:0,igst:0,units:0,areas}
+  const priceMode = isDBill() ? 'exclusive' : (saleForm.elements.priceMode?.value || 'exclusive')
   for (const line of cart) {
     if (![line.quantity,line.price,line.discount,line.tax].every(Number.isSafeInteger) ||
         line.quantity<1 || line.quantity>10000 || line.price<0 || line.price>100000000 ||
         line.tax<0 || line.tax>10000 || line.discount<0) continue
-    const amounts = saleLineAmounts(line.quantity,line.price,line.discount,line.tax,saleForm.elements.taxMode.value)
+    const amounts = saleLineAmounts(line.quantity,line.price,line.discount,line.tax,saleForm.elements.taxMode.value,priceMode)
     const slab = areas.get(line.tax) || {rate:line.tax,taxable:0,gst:0}
     slab.taxable+=amounts.taxable
     slab.gst+=amounts.gst
@@ -207,7 +208,8 @@ function displayTotals() {
       line.quantity>=1 && line.quantity<=10000 && line.price>=0 && line.price<=100000000 &&
       line.discount>=0 && line.discount<=line.quantity*line.price && line.tax>=0 && line.tax<=10000
     if (!valid) {cell.textContent='—';continue}
-    const amounts=saleLineAmounts(line.quantity,line.price,line.discount,line.tax,saleForm.elements.taxMode.value)
+    const priceMode=isDBill() ? 'exclusive' : (saleForm.elements.priceMode?.value || 'exclusive')
+    const amounts=saleLineAmounts(line.quantity,line.price,line.discount,line.tax,saleForm.elements.taxMode.value,priceMode)
     cell.textContent=money(amounts.taxable+amounts.gst)
   }
 }
@@ -290,6 +292,23 @@ function displayCart() {
 }
 
 function addLine(product, scan=false) {
+  if (product?.id) {
+    const existing = cart.find(line => line.productId === product.id && line.price === (product.price || 0) && line.tax === (isDBill() ? 0 : product.tax ?? 1800))
+    if (existing) {
+      const currentSerials = saleSerials(existing.serial)
+      const incoming = product.serial ? String(product.serial).trim() : ''
+      if (incoming && !currentSerials.some(s => s.toUpperCase() === incoming.toUpperCase())) {
+        currentSerials.push(incoming)
+        existing.serial = currentSerials.join('\n')
+      }
+      existing.quantity = Math.min(10000, Math.max(existing.quantity + 1, currentSerials.length))
+      id('lookup').value = ''
+      hideProductMatches()
+      displayCart()
+      id('lookup').focus()
+      return
+    }
+  }
   if (cart.length>=100) {
     notify('An invoice can contain up to 100 lines.')
     return
@@ -636,7 +655,7 @@ function switchCounter(name) {
   counterPage=name
   const documentMode=isDBill()
   id('sale').dataset.counter=name
-  for (const control of ['counter-payment','counter-tax-mode','counter-tax-panel','counter-gst-heading','counter-payment-fields',
+  for (const control of ['counter-payment','counter-tax-mode','counter-price-mode','counter-tax-panel','counter-gst-heading','counter-payment-fields',
     'counter-gst-total','counter-due-total']) id(control).hidden=documentMode
   id('counter-subtotal-label').parentElement.hidden=documentMode
   id('counter-d-bill-register').hidden=!documentMode
@@ -680,6 +699,7 @@ function updateTerms() {
 saleForm.elements.terms.addEventListener('change', updateTerms)
 saleForm.elements.paid.addEventListener('input',displayTotals)
 saleForm.elements.taxMode.addEventListener('change',updateTaxMode)
+saleForm.elements.priceMode?.addEventListener('change',displayTotals)
 id('counter-customer').addEventListener('click',focusCustomerPhone)
 id('counter-product').addEventListener('click',()=>id('lookup').focus())
 id('counter-payment').addEventListener('click',()=>saleForm.elements.terms.focus())
