@@ -14,8 +14,8 @@ test('offline sale, purchase, partial payment, balanced books and database backu
     shop.receive({ date: '2026-12-18', reference: 'DEMO-PURCHASE', supplier: 'Demo Supplier',
       productId: item.id, quantity: 4, unitCost: 30000 })
     const line = { productId: item.id, serial: 'SERIAL-1', quantity: 1, price: 49950, discount: 0, tax: 1800 }
-    assert.throws(() => shop.sell({ date:'2026-12-19',customer:'Demo Customer',method:'Cash',paid:100,
-      items:[line,{...line,quantity:2}] }), /can only be billed once/)
+    assert.throws(() => shop.sell({ date:'2026-12-19',customer:'Demo Customer',method:'Cash',paid:9999999,
+      items:[line] }), /Amount received/)
     assert.equal(shop.products()[0].stock, 4)
     assert.equal(shop.register().length, 0)
 

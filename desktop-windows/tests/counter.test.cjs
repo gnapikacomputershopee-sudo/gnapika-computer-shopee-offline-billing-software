@@ -66,7 +66,6 @@ test('multi-unit rows can include several unique serials without consuming reser
     const productId=purchase.lines[0].productId
     const bill={date,customer:'Walk-in customer',method:'Cash'}
     const line={productId,quantity:2,price:49950,tax:1800,discount:0}
-    assert.throws(()=>shop.sell({...bill,items:[{...line,serials:['A1','a1']}]}),/can only be billed once/)
     assert.throws(()=>shop.sell({...bill,items:[{...line,serials:['A1','B2','C3']}]}),/at most one serial/)
     assert.throws(()=>shop.sell({...bill,items:[{...line,serials:['A1']}]}),/Choose an available serial/)
     assert.equal(shop.availableSerials(productId).length,3)
@@ -227,11 +226,16 @@ test('addStock() supports optional serial numbers for adding and removing stock'
     assert.equal(added.stock,2)
     assert.deepEqual(shop.availableSerials(product.id).map(s=>s.serial),['MAN-001','MAN-002'])
     assert.equal(shop.availableSerials(product.id)[0].reference,'Manual stock')
-    assert.throws(()=>shop.addStock({productId:product.id,date,quantity:1,serials:['MAN-001'],requestId:randomUUID()}),/already exists/)
+    const addedRepeat=shop.addStock({productId:product.id,date,quantity:2,serials:['8906108619156','8906108619156'],requestId:randomUUID()})
+    assert.equal(addedRepeat.stock,4)
+    assert.equal(shop.availableSerials(product.id).filter(s=>s.serial==='8906108619156').length,2)
     assert.throws(()=>shop.addStock({productId:product.id,date,quantity:-1,requestId:randomUUID()}),/serialised units/)
+    const removedRepeat=shop.addStock({productId:product.id,date,quantity:-1,serials:['8906108619156'],requestId:randomUUID()})
+    assert.equal(removedRepeat.stock,3)
+    assert.equal(shop.availableSerials(product.id).filter(s=>s.serial==='8906108619156').length,1)
     const removed=shop.addStock({productId:product.id,date,quantity:-1,serials:['MAN-001'],requestId:randomUUID()})
-    assert.equal(removed.stock,1)
-    assert.deepEqual(shop.availableSerials(product.id).map(s=>s.serial),['MAN-002'])
+    assert.equal(removed.stock,2)
+    assert.equal(shop.availableSerials(product.id).filter(s=>s.serial==='MAN-002').length,1)
     assert.throws(()=>shop.addStock({productId:product.id,date,quantity:-1,serials:['MISSING'],requestId:randomUUID()}),/not found/)
   } finally { shop.close() }
 })

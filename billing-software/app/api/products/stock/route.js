@@ -27,9 +27,10 @@ export async function POST(request) {
     const seen=new Set();
     for (const serial of values.serial_numbers) {
         const key=serial.toUpperCase();
-        if (seen.has(key)) return NextResponse.json({error:`Serial number ${serial} is entered more than once.`},{status:400});
-        seen.add(key);
-        uniqueSerials.push(serial);
+        if (!seen.has(key)) {
+            seen.add(key);
+            uniqueSerials.push(serial);
+        }
     }
     const {data,error}=await supabaseService.rpc('adjust_shared_stock',{
         p_org:context.organization_id,p_actor:context.user.id,p_request:values.request_id ?? randomUUID(),
@@ -37,7 +38,7 @@ export async function POST(request) {
     });
     if (error) return NextResponse.json({error:['22023','23505'].includes(error.code) ? error.message : 'Could not adjust stock.'},
         {status:error.code==='23505' ? 409 : error.code==='22023' ? 400 : 503});
-    if (uniqueSerials.length) {
+    if (values.serial_numbers.length) {
         if (values.quantity_to_add>0) {
             await supabaseService.from('product_barcodes').upsert(
                 uniqueSerials.map(serial=>({product_id:values.product_id,barcode_value:serial,barcode_type:'CODE128'})),
@@ -55,11 +56,11 @@ export async function POST(request) {
             action:'ADJUST_STOCK_SERIALS',
             entity_type:'PRODUCT',
             entity_id:values.product_id,
-            details:{quantity_to_add:values.quantity_to_add,serial_numbers:uniqueSerials,branch_id:values.branch_id ?? context.branch_id ?? null},
+            details:{quantity_to_add:values.quantity_to_add,serial_numbers:values.serial_numbers,branch_id:values.branch_id ?? context.branch_id ?? null},
             timestamp:new Date().toISOString(),
         });
     }
     return NextResponse.json({success:true,product_id:values.product_id,added_quantity:values.quantity_to_add,current_stock:Number(data),
-        serial_numbers:uniqueSerials,message:'Stock adjustment saved.'});
+        serial_numbers:values.serial_numbers,message:'Stock adjustment saved.'});
 }
 

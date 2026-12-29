@@ -202,6 +202,21 @@ const revisions = [
     ALTER TABLE stock_serials_new RENAME TO stock_serials;
     CREATE INDEX IF NOT EXISTS available_stock_serial ON stock_serials(product_id) WHERE sale_id IS NULL;
   ` },
+  { description:'Allow repeated barcodes in stock serials',sql:`
+    CREATE TABLE stock_serials_multi (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      serial TEXT NOT NULL COLLATE NOCASE,
+      product_id TEXT NOT NULL REFERENCES products(id),
+      purchase_id TEXT REFERENCES purchase_bills(id),
+      sale_id TEXT REFERENCES invoices(id)
+    );
+    INSERT INTO stock_serials_multi(serial,product_id,purchase_id,sale_id)
+      SELECT serial,product_id,purchase_id,sale_id FROM stock_serials;
+    DROP TABLE stock_serials;
+    ALTER TABLE stock_serials_multi RENAME TO stock_serials;
+    CREATE INDEX IF NOT EXISTS stock_serial_lookup ON stock_serials(serial COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS available_stock_serial ON stock_serials(product_id) WHERE sale_id IS NULL;
+  ` },
 ]
 
 function migrateSchema(db,transaction) {

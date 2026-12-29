@@ -25,21 +25,23 @@ test('purchase entry creates a named product on save and reuses its HSN on the n
     assert.deepEqual(bill.lines[0].serials,['DOCK-A','DOCK-B'])
 
     const next={...draft,reference:'NEW-ITEM-2'}
-    assert.throws(()=>shop.savePurchase({...next,lines:[{...newItem,hsn:item.hsn,productId:item.id}]}),/already exists/)
-    const existing=shop.savePurchase({...next,lines:[{productId:item.id,quantity:1,unitCost:175000,igst:1800,serials:['DOCK-C']}]})
+    const repeatPurchase=shop.savePurchase({...next,lines:[{productId:item.id,quantity:2,unitCost:175000,igst:1800,serials:['8906108619156','8906108619156']}]})
+    assert.equal(repeatPurchase.lines[0].serials.length,2)
+    assert.equal(shop.availableSerials(item.id).filter(s=>s.serial==='8906108619156').length,2)
+    const existing=shop.savePurchase({...draft,reference:'NEW-ITEM-2B',lines:[{productId:item.id,quantity:1,unitCost:175000,igst:1800,serials:['DOCK-C']}]})
     assert.equal(existing.lines[0].hsn,item.hsn)
     const reused=shop.savePurchase({...draft,reference:'NEW-ITEM-3',lines:[{...newItem,name:'usb dock',
       quantity:1,hsn:item.hsn,serials:[]}]})
     assert.equal(reused.lines[0].productId,item.id)
     assert.equal(shop.products().length,1)
-    assert.equal(shop.products()[0].stock,4)
+    assert.equal(shop.products()[0].stock,6)
     const another=shop.savePurchase({...draft,supplier:'Different supplier',lines:[
       {productId:item.id,quantity:1,unitCost:175000},
     ]})
     shop.payPurchase({id:existing.id,date,amount:50000,method:'UPI'})
     const history=shop.supplierHistory(bill.supplier_id)
     assert.equal(history.supplier.name,draft.supplier)
-    assert.deepEqual(history.bills.map(entry=>entry.id),[reused.id,existing.id,bill.id])
+    assert.deepEqual(history.bills.map(entry=>entry.id),[reused.id,existing.id,repeatPurchase.id,bill.id])
     assert.equal(history.bills[1].due,existing.total-50000)
     assert.deepEqual(history.payments.map(entry=>[entry.billId,entry.amount]),[[existing.id,50000]])
     assert.deepEqual(shop.supplierHistory(another.supplier_id).bills.map(entry=>entry.id),[another.id])
@@ -65,7 +67,7 @@ test('purchase, supplier payments, serial sale, stock movements and ledger are a
     assert.equal(bill.due,266400)
     assert.equal(shop.suppliers()[0].gstin,purchase.gstin)
     assert.throws(()=>shop.savePurchase(purchase),/already saved/)
-    assert.throws(()=>shop.savePurchase({...purchase,reference:'INV-002',lines:[purchase.lines[0],{...purchase.lines[1],sku:'ROLLBACK'}]}),/already exists/)
+    assert.throws(()=>shop.savePurchase({...purchase,reference:'INV-002',lines:[purchase.lines[0],{...purchase.lines[1],sku:'ROLLBACK',serials:['ONLY-ONE']}]}),/one serial number per unit/)
     assert.equal(shop.products().length,2)
     assert.equal(shop.payPurchase({id:bill.id,date,amount:10000,method:'Cash'}).due,256400)
     assert.throws(()=>shop.payPurchase({id:bill.id,date,amount:256401,method:'Cash'}),/out of range/)

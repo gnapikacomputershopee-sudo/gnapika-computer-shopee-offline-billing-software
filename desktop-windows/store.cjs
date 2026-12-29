@@ -360,13 +360,9 @@ function openStore(path) {
       if (!quantity) throw Error('Quantity must be positive or negative.')
       const rawSerials = Array.isArray(input.serials) ? input.serials : []
       const serials = []
-      const seen = new Set()
       for (const value of rawSerials) {
         const cleaned = text(value,'Serial number',100,true)
         if (!cleaned) continue
-        const key = cleaned.toUpperCase()
-        if (seen.has(key)) throw Error(`Serial number ${cleaned} is entered more than once.`)
-        seen.add(key)
         serials.push(cleaned)
       }
       if (serials.length && serials.length !== Math.abs(quantity)) {
@@ -380,22 +376,23 @@ function openStore(path) {
           throw Error('This item has serialised units. Enter the serial numbers to remove, or remove unassigned units.')
         }
         if (quantity>0 && serials.length>0) {
-          const check = query('SELECT serial FROM stock_serials WHERE serial=?')
           const insert = query('INSERT INTO stock_serials(serial,product_id,purchase_id,sale_id) VALUES (?,?,NULL,NULL)')
           for (const serial of serials) {
-            if (check.get(serial)) throw Error(`Serial number ${serial} already exists.`)
             insert.run(serial,productId)
           }
         }
         if (quantity<0 && serials.length>0) {
-          const check = query('SELECT serial,product_id,sale_id FROM stock_serials WHERE serial=?')
-          const remove = query('DELETE FROM stock_serials WHERE serial=? AND product_id=? AND sale_id IS NULL')
+          const findAvailable = query('SELECT id,product_id,sale_id FROM stock_serials WHERE serial=? AND product_id=? AND sale_id IS NULL ORDER BY id LIMIT 1')
+          const removeById = query('DELETE FROM stock_serials WHERE id=?')
           for (const serial of serials) {
-            const row = check.get(serial)
-            if (!row) throw Error(`Serial number ${serial} was not found in available stock.`)
-            if (row.product_id !== productId) throw Error(`Serial number ${serial} belongs to another product.`)
-            if (row.sale_id) throw Error(`Serial number ${serial} has already been sold.`)
-            remove.run(serial,productId)
+            const row = findAvailable.get(serial,productId)
+            if (!row) {
+              const other = query('SELECT product_id,sale_id FROM stock_serials WHERE serial=? LIMIT 1').get(serial)
+              if (other && other.product_id !== productId) throw Error(`Serial number ${serial} belongs to another product.`)
+              if (other && other.sale_id) throw Error(`Serial number ${serial} has already been sold.`)
+              throw Error(`Serial number ${serial} was not found in available stock.`)
+            }
+            removeById.run(row.id)
           }
         }
         return addManualStock(productId,date,quantity)
@@ -435,7 +432,6 @@ function openStore(path) {
       return transaction(() => events.once('sell',input,()=>{
         let subtotal = 0
         let tax = 0
-        const lineSerials = new Set()
         const stockMovements = []
         const productsCreated = []
         const serviceJob = input.serviceId ? service(input.serviceId) : null
@@ -454,13 +450,7 @@ function openStore(path) {
           if (!Array.isArray(numbers) || numbers.length>quantity) {
             throw new Error('Enter at most one serial number per unit on each line.')
           }
-          const serials = numbers.map(value=>{
-            const serial=text(value,'Serial number',100)
-            const key=serial.toUpperCase()
-            if (lineSerials.has(key)) throw new Error('A serial number can only be billed once per invoice.')
-            lineSerials.add(key)
-            return serial
-          })
+          const serials = numbers.map(value=>text(value,'Serial number',100))
           if (!item && line.newProduct===true) {
             const name = text(line.description,'Product name')
             const barcode = text(line.barcode,'Barcode',80,true) || null

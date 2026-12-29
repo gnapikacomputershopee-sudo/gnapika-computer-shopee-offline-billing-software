@@ -297,7 +297,7 @@ function addLine(product, scan=false) {
     if (existing) {
       const currentSerials = saleSerials(existing.serial)
       const incoming = product.serial ? String(product.serial).trim() : ''
-      if (incoming && !currentSerials.some(s => s.toUpperCase() === incoming.toUpperCase())) {
+      if (incoming) {
         currentSerials.push(incoming)
         existing.serial = currentSerials.join('\n')
       }
@@ -425,8 +425,6 @@ async function resolveSaleItem(input,createNew=false) {
     if (serialProduct) {
       if (serialProduct.sold && !isDBill()) {
         notify('This serial number has already been sold.')
-      } else if (cart.some(line=>saleSerials(line.serial).some(serial=>serial.toLowerCase()===serialProduct.serial.toLowerCase()))) {
-        notify('This serial number is already in the bill.')
       } else addLine(serialProduct,true)
     } else if (!createNew && matches.length===1) addLine(matches[0])
     else if (createNew || !matches.length) {

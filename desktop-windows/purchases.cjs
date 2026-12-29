@@ -109,13 +109,7 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
         if (!Array.isArray(numbers) || (numbers.length && numbers.length!==quantity)) throw new Error('Enter one serial number per unit, or leave serial numbers empty.')
         serialCount += numbers.length
         if (serialCount > 2000) throw new Error('A purchase bill can contain up to 2,000 serial numbers.')
-        const itemSerials = numbers.map(value=>{
-          const serial = text(value,'Serial number',100)
-          const key = serial.toUpperCase()
-          if (serials.has(key) || recordedSerial.get(serial)) throw new Error(`Serial number ${serial} already exists.`)
-          serials.add(key)
-          return serial
-        })
+        const itemSerials = numbers.map(value=>text(value,'Serial number',100))
         const item = productFor(line,cgst+sgst+igst,unitCost,hsn,saleRate)
         if (hsn && !item.hsn) query("UPDATE products SET hsn=? WHERE id=? AND hsn=''").run(hsn,item.id)
         if (saleRate !== undefined) query('UPDATE products SET price=? WHERE id=?').run(saleRate,item.id)
@@ -172,11 +166,14 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
 
   function applySerial(serial, productId, invoiceId) {
     if (!serial) return false
-    const record = recordedSerial.get(serial)
-    if (!record) return false
-    if (record.product_id !== productId) throw new Error(`Serial number ${serial} belongs to another product.`)
-    if (record.sale_id) throw new Error(`Serial number ${serial} has already been sold.`)
-    query('UPDATE stock_serials SET sale_id=? WHERE serial=?').run(invoiceId,serial)
+    const anyRecord = query('SELECT id,product_id,sale_id FROM stock_serials WHERE serial=? AND product_id=? ORDER BY sale_id IS NOT NULL, id LIMIT 1').get(serial,productId)
+    if (!anyRecord) {
+      const other = query('SELECT product_id FROM stock_serials WHERE serial=? LIMIT 1').get(serial)
+      if (other && other.product_id !== productId) throw new Error(`Serial number ${serial} belongs to another product.`)
+      return false
+    }
+    if (anyRecord.sale_id) throw new Error(`Serial number ${serial} has already been sold.`)
+    query('UPDATE stock_serials SET sale_id=? WHERE id=?').run(invoiceId,anyRecord.id)
     return true
   }
 
@@ -187,14 +184,16 @@ function purchaseRegister(db, { text, integer, isoDate, transaction, post, money
       const term = text(value,'Serial search',100,true).toLowerCase()
       return query(`SELECT s.serial,COALESCE(b.reference,'Manual stock') AS reference,COALESCE(b.date,'') AS date
         FROM stock_serials s LEFT JOIN purchase_bills b ON b.id=s.purchase_id
-        WHERE s.product_id=? AND s.sale_id IS NULL AND instr(lower(s.serial),?)>0 ORDER BY COALESCE(b.date,'') DESC,s.serial LIMIT 100`)
+        WHERE s.product_id=? AND s.sale_id IS NULL AND instr(lower(s.serial),?)>0 ORDER BY COALESCE(b.date,'') DESC,s.serial,s.id LIMIT 100`)
         .all(productId,term)
     },
     list:()=>query(`SELECT id,date,reference,supplier_id,supplier,subtotal,tax,total,paid,total-paid AS due,${itemSearch}
       FROM purchase_bills ORDER BY date DESC,rowid DESC`).all(),
     suppliers:()=>query('SELECT * FROM suppliers ORDER BY name COLLATE NOCASE').all(),
     serial:(value,includeSold=false)=>query(`SELECT p.*,s.serial,s.sale_id IS NOT NULL AS sold
-      FROM stock_serials s JOIN products p ON p.id=s.product_id WHERE s.serial=? AND (s.sale_id IS NULL OR ?)`)
+      FROM stock_serials s JOIN products p ON p.id=s.product_id
+      WHERE s.serial=? AND (s.sale_id IS NULL OR ?)
+      ORDER BY s.sale_id IS NOT NULL, s.id LIMIT 1`)
       .get(text(value,'Serial number',100,true),includeSold===true ? 1 : 0),
   }
 }

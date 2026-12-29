@@ -452,16 +452,12 @@ function setUpPurchaseSheet() {
       body.querySelector('[data-sheet-cell=product]')?.focus()
       return
     }
-    const seen=new Set()
+    let totalSerials=0
     for (const {row,line} of entries) {
       let error=purchaseLineError(line)
       if (!error) {
-        for (const serial of line.serials) {
-          const key=serial.toUpperCase()
-          if (seen.has(key)) { error=['serials','Serial number '+serial+' is entered more than once.']; break }
-          seen.add(key)
-        }
-        if (seen.size>2000) error=['serials','A purchase bill can contain up to 2,000 serial numbers.']
+        totalSerials+=line.serials.length
+        if (totalSerials>2000) error=['serials','A purchase bill can contain up to 2,000 serial numbers.']
       }
       if (error) {
         const [field,message]=error
