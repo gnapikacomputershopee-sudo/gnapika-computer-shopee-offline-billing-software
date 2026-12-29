@@ -37,7 +37,7 @@ export default async function CustomerDetailPage({ params: routeParams }) {
         gst_rate_snapshot,
         taxable_amount,
         line_total,
-        products ( name, sku, description )
+        products ( name, sku, description, catalog_details )
       )
     `)
             .eq('customer_id', customerId)

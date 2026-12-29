@@ -28,6 +28,8 @@ const billSchema = z.object({
         product_id: z.string().uuid(),
         name: z.string().max(255).optional(),
         sku: z.string().max(100).optional(),
+        hsn_code: optionalText(12),
+        gst_rate: z.coerce.number().min(0).max(100).optional(),
         serial_number: z.string().trim().max(120).optional(),
         quantity: z.coerce.number().positive().max(1000000),
         unit_price: z.coerce.number().min(0).max(999999.9999),

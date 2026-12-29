@@ -98,8 +98,12 @@ export async function POST(request) {
         if (!sku) {
             sku = 'SKU-' + Date.now().toString(36).toUpperCase();
         }
+        const cleanHsn = typeof body.hsn === 'string' ? body.hsn.replace(/\s+/g, '').trim() : '';
+        if (cleanHsn && !/^\d{4,8}$/.test(cleanHsn)) {
+            return NextResponse.json({ error: 'Enter a valid HSN/SAC code (4 to 8 digits).' }, { status: 400 });
+        }
         const catalogDetails = {};
-        for (const [key,value] of Object.entries({ brand:body.company, model:body.model_name, unit:body.unit, hsn:body.hsn })) {
+        for (const [key,value] of Object.entries({ brand:body.company, model:body.model_name, unit:body.unit, hsn:cleanHsn })) {
             if (typeof value === 'string' && value.trim()) catalogDetails[key]=value.trim().slice(0,100);
         }
         for (const [key,value] of Object.entries({ price:body.price, purchaseCost:cost_price, tax:body.gst_rate })) {
@@ -114,6 +118,10 @@ export async function POST(request) {
             if (!category) return NextResponse.json({ error: 'Choose a category from this shop.' }, { status:400 });
             catalogDetails.category=category.name;
         }
+        const fallbackDesc = [cleanHsn && `HSN: ${cleanHsn}`, cost_price ? `Unit Cost: ₹${cost_price}` : ''].filter(Boolean).join(' | ') || null;
+        const finalDesc = description
+            ? (cleanHsn && !/HSN:\s*\d{4,8}/i.test(description) ? `HSN: ${cleanHsn} | ${description}` : description)
+            : fallbackDesc;
         // Insert product
         const { data: newProduct, error: productError } = await supabaseService
             .from('products')
@@ -121,7 +129,7 @@ export async function POST(request) {
                 organization_id: context.organization_id,
                 name,
                 sku,
-                description: description || (cost_price ? `Unit Cost: ₹${cost_price}` : null),
+                description: finalDesc,
                 category_id: category_id || null,
                 catalog_details: catalogDetails,
             }])

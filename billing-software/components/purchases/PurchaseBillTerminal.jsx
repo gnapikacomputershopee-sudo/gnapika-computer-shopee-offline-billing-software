@@ -155,12 +155,21 @@ export function PurchaseBillTerminal({ initialSuppliers = [], initialProducts = 
         setActiveProductId(p.id);
         setProductName(p.name);
         setShowProductDropdown(false);
-        // Extract HSN and Cost from description if present
-        if (p.description) {
+        // Extract HSN and Cost from catalog_details first, then description fallback
+        const catalogHsn = typeof p.catalog_details?.hsn === 'string' ? p.catalog_details.hsn.trim() : '';
+        if (catalogHsn) {
+            setHsnCode(catalogHsn);
+        }
+        else if (p.description) {
             const hsnMatch = p.description.match(/HSN:\s*([a-zA-Z0-9]+)/i);
             if (hsnMatch && hsnMatch[1]) {
                 setHsnCode(hsnMatch[1]);
             }
+        }
+        if (p.catalog_details?.purchaseCost != null && Number.isFinite(Number(p.catalog_details.purchaseCost))) {
+            setRate(Number(p.catalog_details.purchaseCost) / 100);
+        }
+        else if (p.description) {
             const costMatch = p.description.match(/(?:Unit\s*Cost|Cost|Price):\s*₹?\s*(\d+(?:\.\d+)?)/i);
             if (costMatch && costMatch[1]) {
                 const val = parseFloat(costMatch[1]);

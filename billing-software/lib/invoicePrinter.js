@@ -53,28 +53,48 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
     let totalSgstVal = 0;
     let totalIgstVal = 0;
     let totalLineAmount = 0;
-    // Group by HSN for RMA / GST tax breakup table
+    const snapshotItems = invoice.invoice_snapshot?.items || [];
+    const resolveItemHsn = (it, index) => {
+        const direct = it?.hsn_code || it?.hsn_sac || it?.hsn;
+        if (typeof direct === 'string' && direct.trim()) return direct.trim();
+        const fromCatalog = it?.products?.catalog_details?.hsn;
+        if (typeof fromCatalog === 'string' && fromCatalog.trim()) return fromCatalog.trim();
+        const snapMatch = snapshotItems.find(
+            (s) => s && ((it?.product_id && s.product_id === it.product_id) || (it?.products?.sku && s.sku === it.products.sku)),
+        ) || snapshotItems[index];
+        const fromSnap = snapMatch?.hsn_code || snapMatch?.hsn_sac || snapMatch?.hsn;
+        if (typeof fromSnap === 'string' && fromSnap.trim()) return fromSnap.trim();
+        const desc = it?.products?.description || it?.description || '';
+        const descMatch = typeof desc === 'string' ? desc.match(/HSN:\s*(\d{4,8})/i) : null;
+        if (descMatch?.[1]) return descMatch[1];
+        const sku = it?.sku || it?.products?.sku || '';
+        if (/^\d{4,8}$/.test(sku)) return sku;
+        return '84716040';
+    };
+    // Group by HSN for HSN/SAC GST tax breakup table
     const hsnMap = new Map();
-    const trackTax = (hsn,rate,taxable,cgst,sgst,igst) => {
+    const trackTax = (hsn,rate,qty,taxable,cgst,sgst,igst) => {
         const key = JSON.stringify([hsn,rate]);
-        if (!hsnMap.has(key)) hsnMap.set(key,{hsn,rate,taxable:0,cgst:0,sgst:0,igst:0});
+        if (!hsnMap.has(key)) hsnMap.set(key,{hsn,rate,qty:0,taxable:0,cgst:0,sgst:0,igst:0,totalTax:0});
         const entry = hsnMap.get(key);
+        entry.qty += qty;
         entry.taxable += taxable;
         entry.cgst += cgst;
         entry.sgst += sgst;
         entry.igst += igst;
+        entry.totalTax += cgst + sgst + igst;
     };
     const itemRowsHtml = items.map((it, index) => {
         const name = it.name || it.products?.name || 'Computer Hardware / Peripherals';
         const sku = it.sku || it.products?.sku || '';
         const serial = it.serial_number || it.barcode_value || it.serial || '';
-        const hsn = it.hsn_code || (/^\d{4,8}$/.test(sku) ? sku : '84716040');
+        const hsn = resolveItemHsn(it, index);
         const qty = parseFloat(it.quantity) || 1;
         const rate = parseFloat(it.unit_price || it.unit_price_snapshot || 0);
         const discount = parseFloat(it.discount_applied || it.discount || 0);
         const gross = rate * qty;
         const taxable = Math.max(0, gross - discount);
-        const gstRate = parseFloat(it.gst_rate_snapshot ?? 18);
+        const gstRate = parseFloat(it.gst_rate_snapshot ?? it.gst_rate ?? 18);
         const localRate = integratedTax ? 0 : gstRate/2;
         const cgstVal = it.cgst_snapshot ?? Math.round(taxable * (localRate / 100) * 100) / 100;
         const sgstVal = it.sgst_snapshot ?? cgstVal;
@@ -88,17 +108,17 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
         totalSgstVal += sgstVal;
         totalIgstVal += igstVal;
         totalLineAmount += lineTotal;
-        trackTax(hsn,gstRate,taxable,cgstVal,sgstVal,igstVal);
+        trackTax(hsn,gstRate,qty,taxable,cgstVal,sgstVal,igstVal);
         return `
       <tr>
         <td style="text-align: center;">${index + 1}</td>
         <td>
           <div style="font-weight: 700;">${escapePrintText(name)}</div>
-          ${serial ? `<div style="font-size: 8px; color: #333; font-family: monospace;">S.NO: ${escapePrintText(serial)}</div>` : ''}
-          ${sku && sku !== hsn ? `<div style="font-size: 8px; color: #555;">SKU: ${escapePrintText(sku)}</div>` : ''}
+          ${serial ? `<div style="font-size: 9px; color: #333; font-family: monospace;">S.NO: ${escapePrintText(serial)}</div>` : ''}
+          ${sku && sku !== hsn ? `<div style="font-size: 8.5px; color: #555;">SKU: ${escapePrintText(sku)}</div>` : ''}
         </td>
         ${dBill ? '' : `
-        <td style="text-align: center; font-family: monospace;">${escapePrintText(hsn)}</td>
+        <td style="text-align: center; font-family: monospace; font-weight: 600;">${escapePrintText(hsn)}</td>
         `}
         <td style="text-align: center; font-weight: 700;">${qty.toFixed(2)}</td>
         <td style="text-align: right; font-family: monospace;">${rate.toFixed(2)}</td>
@@ -128,15 +148,15 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
         totalSgstVal += serviceSgst;
         totalIgstVal += serviceIgst;
         totalLineAmount += serviceTotal;
-        trackTax(sHsn,18,serviceTaxable,serviceCgst,serviceSgst,serviceIgst);
+        trackTax(sHsn,18,1,serviceTaxable,serviceCgst,serviceSgst,serviceIgst);
         serviceRowHtml = `
       <tr style="background: transparent;">
         <td style="text-align: center;">${items.length + 1}</td>
         <td>
           <div style="font-weight: 700; color: #8a3b0f;">${escapePrintText(serviceChargeDesc)}</div>
-          <div style="font-size: 8px; color: #555;">Labor / Service Charges</div>
+          <div style="font-size: 9px; color: #555;">Labor / Service Charges</div>
         </td>
-        <td style="text-align: center; font-family: monospace;">${sHsn}</td>
+        <td style="text-align: center; font-family: monospace; font-weight: 600;">${sHsn}</td>
         <td style="text-align: center; font-weight: 700;">1.00</td>
         <td style="text-align: right; font-family: monospace;">${serviceTaxable.toFixed(2)}</td>
         <td style="text-align: right; font-family: monospace;">${serviceTaxable.toFixed(2)}</td>
@@ -152,17 +172,20 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
       </tr>
     `;
     }
-    // RMA / GST Table Rows
+    const totalTaxAll = Math.round((totalCgstVal + totalSgstVal + totalIgstVal) * 100) / 100;
+    // HSN / SAC Summary Table Rows
     const rmaRowsHtml = Array.from(hsnMap.values()).map(val => `
     <tr>
-      <td style="padding: 3px 6px; font-family: monospace; font-weight: 600;">${escapePrintText(val.hsn)}</td>
-      <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${val.taxable.toFixed(2)}</td>
-      <td style="padding: 3px 6px; text-align: center;">${(integratedTax ? 0 : val.rate/2).toFixed(2)}</td>
-      <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${val.cgst.toFixed(2)}</td>
-      <td style="padding: 3px 6px; text-align: center;">${(integratedTax ? 0 : val.rate/2).toFixed(2)}</td>
-      <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${val.sgst.toFixed(2)}</td>
-      <td style="padding: 3px 6px; text-align: center;">${(integratedTax ? val.rate : 0).toFixed(2)}</td>
-      <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${val.igst.toFixed(2)}</td>
+      <td style="padding: 5px 6px; font-family: monospace; font-weight: 600; text-align: center;">${escapePrintText(val.hsn)}</td>
+      <td style="padding: 5px 6px; text-align: center; font-family: monospace;">${val.qty.toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${val.taxable.toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: center;">${(integratedTax ? 0 : val.rate/2).toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${val.cgst.toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: center;">${(integratedTax ? 0 : val.rate/2).toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${val.sgst.toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: center;">${(integratedTax ? val.rate : 0).toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${val.igst.toFixed(2)}</td>
+      <td style="padding: 5px 6px; text-align: right; font-family: monospace; font-weight: 600;">${val.totalTax.toFixed(2)}</td>
     </tr>
   `).join('');
     // Round off calculation
@@ -178,29 +201,31 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
         <style>
           @page {
             size: A4 portrait;
-            margin: 6mm 8mm;
+            margin: 5mm;
           }
           * {
             box-sizing: border-box;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          body {
+          html, body {
+            width: 100%;
+            height: 100%;
             font-family: Arial, Helvetica, sans-serif;
             color: #000000;
             background: #ffffff;
             margin: 0;
             padding: 0;
-            font-size: 9.5px;
-            line-height: 1.25;
+            font-size: 11px;
+            line-height: 1.3;
           }
           .invoice-container {
             width: 100%;
-            max-width: 800px;
-            margin: 0 auto;
+            margin: 0;
+            padding: 2mm;
             position: relative;
             background: #ffffff;
-            min-height: 275mm;
+            min-height: 285mm;
             display: flex;
             flex-direction: column;
             justify-content: space-between;
@@ -211,15 +236,18 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
             top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
-            width: 78%;
-            max-width: 580px;
-            opacity: 0.12;
+            width: 80%;
+            max-width: 640px;
+            opacity: 0.1;
             pointer-events: none;
             z-index: 0;
           }
           .content-layer {
             position: relative;
             z-index: 1;
+            display: flex;
+            flex-direction: column;
+            flex: 1;
           }
           .box-border {
             border: 1px solid #000000;
@@ -239,32 +267,33 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
           .item-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 8.5px;
+            font-size: 9.8px;
           }
           .item-table th, .item-table td {
             border: 1px solid #000000;
-            padding: 3px 2px;
+            padding: 5px 4px;
           }
           .item-table th {
-            background-color: transparent;
+            background-color: #f3f4f6;
             font-weight: 700;
             text-align: center;
-            font-size: 8px;
-            line-height: 1.1;
+            font-size: 9px;
+            line-height: 1.15;
           }
           .rma-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 8.5px;
+            font-size: 9.8px;
           }
           .rma-table th, .rma-table td {
             border: 1px solid #000000;
           }
           .rma-table th {
-            background-color: transparent;
+            background-color: #f3f4f6;
             font-weight: 700;
             text-align: center;
-            font-size: 8px;
+            font-size: 9px;
+            padding: 4px 3px;
           }
           .bold { font-weight: 700; }
         </style>
@@ -462,75 +491,77 @@ export function buildTaxInvoiceHtml(invoice, { documentKind } = {}) {
               </div>
             </div>
 
-            <!-- RMA DETAILS (GST TAX SUMMARY) Box -->
+            <!-- HSN / SAC Summary (GST Tax Breakup) -->
             ${dBill ? '' : `
-            <div class="box-border" style="margin-top: 10px;">
-              <div style="font-weight: 800; font-size: 9px; padding: 2px 6px; background: transparent; border-bottom: 1px solid #000; text-transform: uppercase;">
-                RMA DETAILS (GST TAX BREAKUP)
+            <div class="box-border" style="margin-top: 12px;">
+              <div style="font-weight: 800; font-size: 10px; padding: 4px 8px; background: #f3f4f6; border-bottom: 1px solid #000; text-transform: uppercase;">
+                HSN / SAC Summary (GST Tax Breakup)
               </div>
               <table class="rma-table">
                 <thead>
                   <tr>
-                    <th rowspan="2" style="width: 25%;">HSN/SAC</th>
-                    <th rowspan="2" style="width: 20%;">Taxable</th>
-                    <th colspan="2" style="width: 18%;">CGST</th>
-                    <th colspan="2" style="width: 18%;">SGST</th>
-                    <th colspan="2" style="width: 19%;">IGST</th>
+                    <th rowspan="2" style="width: 18%;">HSN / SAC</th>
+                    <th rowspan="2" style="width: 9%;">Qty</th>
+                    <th rowspan="2" style="width: 16%;">Taxable Value</th>
+                    <th colspan="2" style="width: 15%;">CGST</th>
+                    <th colspan="2" style="width: 15%;">SGST</th>
+                    <th colspan="2" style="width: 14%;">IGST</th>
+                    <th rowspan="2" style="width: 13%;">Total Tax</th>
                   </tr>
                   <tr>
-                    <th style="width: 8%;">Rate</th>
-                    <th style="width: 10%;">Amount</th>
-                    <th style="width: 8%;">Rate</th>
-                    <th style="width: 10%;">Amount</th>
-                    <th style="width: 8%;">Rate</th>
-                    <th style="width: 11%;">Amount</th>
+                    <th>Rate %</th>
+                    <th>Amount</th>
+                    <th>Rate %</th>
+                    <th>Amount</th>
+                    <th>Rate %</th>
+                    <th>Amount</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${rmaRowsHtml}
-                  <tr style="font-weight: 700; background: transparent;">
-                    <td style="padding: 3px 6px; text-align: center;">Total</td>
-                    <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${totalTaxable.toFixed(2)}</td>
+                  <tr style="font-weight: 700; background: #f3f4f6;">
+                    <td style="padding: 5px 6px; text-align: center;">Total</td>
+                    <td style="padding: 5px 6px; text-align: center; font-family: monospace;">${totalQty.toFixed(2)}</td>
+                    <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${totalTaxable.toFixed(2)}</td>
                     <td></td>
-                    <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${totalCgstVal.toFixed(2)}</td>
+                    <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${totalCgstVal.toFixed(2)}</td>
                     <td></td>
-                    <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${totalSgstVal.toFixed(2)}</td>
+                    <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${totalSgstVal.toFixed(2)}</td>
                     <td></td>
-                    <td style="padding: 3px 6px; text-align: right; font-family: monospace;">${totalIgstVal.toFixed(2)}</td>
+                    <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${totalIgstVal.toFixed(2)}</td>
+                    <td style="padding: 5px 6px; text-align: right; font-family: monospace;">${totalTaxAll.toFixed(2)}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
             `}
 
-            <!-- Footer Box: Terms & Signature -->
-            <div class="box-border" style="margin-top: 10px; padding: 6px 8px;">
+            <!-- Footer Box: Terms & Signature (Pinned to Bottom of Page) -->
+            <div class="box-border" style="margin-top: auto; padding: 8px 10px;">
               <!-- Meta Row -->
-              <div style="display: flex; justify-content: space-between; font-size: 8.5px; margin-bottom: 4px;">
+              <div style="display: flex; justify-content: space-between; font-size: 9.5px; margin-bottom: 6px;">
                 ${dBill ? '<span></span>' : `<span>Time: <strong>${time}</strong></span>`}
                 <span>Prepared By: <strong>Gnapika Computer Shopee</strong></span>
               </div>
 
-              
-
               <!-- Terms & Signatory Grid -->
-              <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;">
+              <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 14px;">
                 <div style="width: 62%;">
                   ${dBill ? '' : `
-                  <div class="bold" style="font-size: 9px; text-decoration: underline; margin-bottom: 2px;">Terms &amp; Conditions:</div>
-                  <ol style="margin: 0; padding-left: 14px; font-size: 8px; line-height: 1.35; color: #111;">
+                  <div class="bold" style="font-size: 10px; text-decoration: underline; margin-bottom: 2px;">Terms &amp; Conditions:</div>
+                  <ol style="margin: 0; padding-left: 16px; font-size: 9px; line-height: 1.4; color: #111;">
                     <li>No warranty for burns or physical damage.</li>
-                    <li>Goods Once sold will not be taken back.</li>
-                    <li>Interest will be charged@24% pa. If this payment not made on or before due date Subject to Vijayawada Jurisdiction.</li>
+                    <li>Goods once sold will not be taken back.</li>
+                    <li>Interest will be charged @ 24% p.a. if payment is not made on or before due date. Subject to Vijayawada Jurisdiction.</li>
                     <li>Eleven months warranty as per manufacturers.</li>
                   </ol>
                   `}
                 </div>
 
                 <div style="width: 38%; text-align: right;">
-                  <div style="font-size: 9px; font-weight: 700;">For ${SHOP_DETAILS.name}</div>
-                  <div style="height: 38px;"></div>
-                  <div style="font-size: 9px; font-weight: 700; border-top: 1px solid #000; display: inline-block; padding-top: 2px; min-width: 140px; text-align: center;">
+                  <div style="font-size: 10px; font-weight: 700;">For ${SHOP_DETAILS.name}</div>
+                  <div style="height: 44px;"></div>
+                  <div style="font-size: 10px; font-weight: 700; border-top: 1px solid #000; display: inline-block; padding-top: 3px; min-width: 155px; text-align: center;">
                     Authorized Signatory
                   </div>
                 </div>

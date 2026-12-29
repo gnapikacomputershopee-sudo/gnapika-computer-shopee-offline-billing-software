@@ -853,7 +853,7 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
                 if (e.target === e.currentTarget)
                     setViewingInvoice(null);
             }}>
-          <div className="relative w-full max-w-4xl max-h-[94vh] flex flex-col bg-slate-100 dark:bg-slate-950 rounded-2xl md:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto animate-in zoom-in-95 duration-150">
+          <div className="relative w-full max-w-[96vw] xl:max-w-[1320px] max-h-[94vh] flex flex-col bg-slate-100 dark:bg-slate-950 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0 sticky top-0 z-20">
               <div className="flex items-center gap-3">
@@ -924,7 +924,7 @@ export function CustomerDetailView({ customer, invoices, services, amcs = [], de
 
             {/* Modal Body: Scrollable Paper Preview */}
             <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-slate-200/60 dark:bg-slate-950 flex justify-center">
-              <div className="w-full max-w-[850px] shadow-2xl rounded-lg overflow-hidden border border-slate-300 dark:border-slate-800 bg-white">
+              <div className="w-full shadow-2xl rounded-lg overflow-hidden border border-slate-300 dark:border-slate-800 bg-white">
                 <TaxInvoicePaperView invoice={{
                 ...viewingInvoice,
                 customer: viewingInvoice.customer || viewingInvoice.customers || customer,

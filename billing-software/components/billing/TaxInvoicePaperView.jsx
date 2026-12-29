@@ -2,13 +2,34 @@
 import React from 'react';
 import { SHOP_DETAILS, invoiceAmountInWords } from '@/lib/formatters';
 import { GNAPIKA_LOGO_BASE64, GNAPIKA_WATERMARK_BASE64 } from '@/lib/brandAssets';
+
+function resolveItemHsn(it, snapshotItems, index) {
+    const direct = it?.hsn_code || it?.hsn_sac || it?.hsn;
+    if (typeof direct === 'string' && direct.trim()) return direct.trim();
+    const fromCatalog = it?.products?.catalog_details?.hsn;
+    if (typeof fromCatalog === 'string' && fromCatalog.trim()) return fromCatalog.trim();
+    const snapMatch = (snapshotItems || []).find(
+        (s) => s && ((it?.product_id && s.product_id === it.product_id) || (it?.products?.sku && s.sku === it.products.sku)),
+    ) || snapshotItems?.[index];
+    const fromSnap = snapMatch?.hsn_code || snapMatch?.hsn_sac || snapMatch?.hsn;
+    if (typeof fromSnap === 'string' && fromSnap.trim()) return fromSnap.trim();
+    const desc = it?.products?.description || it?.description || '';
+    const descMatch = typeof desc === 'string' ? desc.match(/HSN:\s*(\d{4,8})/i) : null;
+    if (descMatch?.[1]) return descMatch[1];
+    const sku = it?.sku || it?.products?.sku || '';
+    if (/^\d{4,8}$/.test(sku)) return sku;
+    return '84716040';
+}
+
 export function TaxInvoicePaperView({ invoice }) {
     if (!invoice)
         return null;
+    const integratedTax = invoice.tax_mode === 'igst';
     const grandTotal = parseFloat(invoice.total_grand_amount || invoice.grand_total || 0);
+    const snapshotItems = invoice.invoice_snapshot?.items || [];
     const items = invoice.invoice_items && invoice.invoice_items.length > 0
         ? invoice.invoice_items
-        : (invoice.items || invoice.invoice_snapshot?.items || []);
+        : (invoice.items || snapshotItems);
     const serviceCharge = parseFloat(invoice.service_charge !== undefined
         ? invoice.service_charge
         : (invoice.invoice_snapshot?.service_charge || 0)) || 0;
@@ -16,9 +37,10 @@ export function TaxInvoicePaperView({ invoice }) {
         || invoice.invoice_snapshot?.service_charge_description
         || 'Service / Labor Charge';
     const serviceTaxable = serviceCharge;
-    const serviceCgst = Math.round(serviceTaxable * 0.09 * 100) / 100;
-    const serviceSgst = Math.round(serviceTaxable * 0.09 * 100) / 100;
-    const serviceGst = Math.round((serviceCgst + serviceSgst) * 100) / 100;
+    const serviceCgst = integratedTax ? 0 : Math.round(serviceTaxable * 0.09 * 100) / 100;
+    const serviceSgst = serviceCgst;
+    const serviceIgst = integratedTax ? Math.round(serviceTaxable * 0.18 * 100) / 100 : 0;
+    const serviceGst = Math.round((serviceCgst + serviceSgst + serviceIgst) * 100) / 100;
     const serviceTotal = Math.round((serviceTaxable + serviceGst) * 100) / 100;
     const customerName = invoice.customer?.customer_name || invoice.customers?.customer_name || invoice.invoice_snapshot?.customer?.customer_name || 'Counter Customer / Walk-in';
     const customerPhone = invoice.customer?.phone_number || invoice.customers?.phone_number || invoice.invoice_snapshot?.customer?.phone_number || '-';
@@ -44,42 +66,56 @@ export function TaxInvoicePaperView({ invoice }) {
     const balanceDue = parseFloat(invoice.balance_due !== undefined
         ? invoice.balance_due
         : (invoice.invoice_snapshot?.balance_due !== undefined ? invoice.invoice_snapshot.balance_due : Math.max(0, grandTotal - amountPaid))) || 0;
-    // Accumulate totals
+
+    // Accumulate totals & HSN/SAC summary
     let totalQty = 0;
     let totalGross = 0;
     let totalDisc = 0;
     let totalTaxable = 0;
     let totalCgstVal = 0;
     let totalSgstVal = 0;
+    let totalIgstVal = 0;
     let totalLineAmount = 0;
-    const hsnMap = {};
+    const hsnMap = new Map();
+    const trackTax = (hsn, rate, qty, taxable, cgst, sgst, igst) => {
+        const key = `${hsn}|${rate}`;
+        if (!hsnMap.has(key)) {
+            hsnMap.set(key, { hsn, rate, qty: 0, taxable: 0, cgst: 0, sgst: 0, igst: 0, totalTax: 0 });
+        }
+        const entry = hsnMap.get(key);
+        entry.qty += qty;
+        entry.taxable += taxable;
+        entry.cgst += cgst;
+        entry.sgst += sgst;
+        entry.igst += igst;
+        entry.totalTax += cgst + sgst + igst;
+    };
+
     const renderedItems = items.map((it, index) => {
         const name = it.name || it.products?.name || 'Computer Hardware / Peripherals';
         const sku = it.sku || it.products?.sku || '';
         const serial = it.serial_number || it.barcode_value || it.serial || '';
-        const hsn = it.hsn_code || (/^\d{4,8}$/.test(sku) ? sku : '84716040');
+        const hsn = resolveItemHsn(it, snapshotItems, index);
         const qty = parseFloat(it.quantity) || 1;
         const rate = parseFloat(it.unit_price || it.unit_price_snapshot || 0);
         const discount = parseFloat(it.discount_applied || it.discount || 0);
         const gross = rate * qty;
         const taxable = Math.max(0, gross - discount);
-        const gstRate = parseFloat(it.gstRate || it.gst_rate_snapshot || 18);
-        const cgstVal = Math.round(taxable * (gstRate / 2 / 100) * 100) / 100;
-        const sgstVal = Math.round(taxable * (gstRate / 2 / 100) * 100) / 100;
-        const lineTotal = Math.round((taxable + cgstVal + sgstVal) * 100) / 100;
+        const gstRate = parseFloat(it.gstRate ?? it.gst_rate_snapshot ?? it.gst_rate ?? 18);
+        const localRate = integratedTax ? 0 : gstRate / 2;
+        const cgstVal = it.cgst_snapshot ?? Math.round(taxable * (localRate / 100) * 100) / 100;
+        const sgstVal = it.sgst_snapshot ?? cgstVal;
+        const igstVal = it.igst_snapshot ?? (integratedTax ? Math.round(taxable * gstRate) / 100 : 0);
+        const lineTotal = Math.round((taxable + cgstVal + sgstVal + igstVal) * 100) / 100;
         totalQty += qty;
         totalGross += gross;
         totalDisc += discount;
         totalTaxable += taxable;
         totalCgstVal += cgstVal;
         totalSgstVal += sgstVal;
+        totalIgstVal += igstVal;
         totalLineAmount += lineTotal;
-        if (!hsnMap[hsn]) {
-            hsnMap[hsn] = { taxable: 0, cgst: 0, sgst: 0, igst: 0 };
-        }
-        hsnMap[hsn].taxable += taxable;
-        hsnMap[hsn].cgst += cgstVal;
-        hsnMap[hsn].sgst += sgstVal;
+        trackTax(hsn, gstRate, qty, taxable, cgstVal, sgstVal, igstVal);
         return {
             index: index + 1,
             name,
@@ -92,12 +128,14 @@ export function TaxInvoicePaperView({ invoice }) {
             discount,
             taxable,
             gstRate,
+            localRate,
             cgstVal,
             sgstVal,
+            igstVal,
             lineTotal,
         };
     });
-    // Add Service Charge to totals & HSN map
+
     if (serviceCharge > 0) {
         const sHsn = '998713';
         totalQty += 1;
@@ -105,194 +143,198 @@ export function TaxInvoicePaperView({ invoice }) {
         totalTaxable += serviceTaxable;
         totalCgstVal += serviceCgst;
         totalSgstVal += serviceSgst;
+        totalIgstVal += serviceIgst;
         totalLineAmount += serviceTotal;
-        if (!hsnMap[sHsn]) {
-            hsnMap[sHsn] = { taxable: 0, cgst: 0, sgst: 0, igst: 0 };
-        }
-        hsnMap[sHsn].taxable += serviceTaxable;
-        hsnMap[sHsn].cgst += serviceCgst;
-        hsnMap[sHsn].sgst += serviceSgst;
+        trackTax(sHsn, 18, 1, serviceTaxable, serviceCgst, serviceSgst, serviceIgst);
     }
+
+    const totalTaxAll = Math.round((totalCgstVal + totalSgstVal + totalIgstVal) * 100) / 100;
     const lineTotal = Math.round(totalLineAmount * 100) / 100;
     const calculatedGrandTotal = invoice.total_grand_amount != null || invoice.grand_total != null ? grandTotal : lineTotal;
     const roundOff = Math.round((calculatedGrandTotal - lineTotal) * 100) / 100;
-    return (<div className="relative bg-white text-black p-4 sm:p-6 border border-black shadow-lg mx-auto max-w-[850px] min-h-[1100px] font-sans text-[10px] leading-tight select-text overflow-hidden flex flex-col justify-between">
-      {/* Background Watermark Logo */}
-      <img src={GNAPIKA_WATERMARK_BASE64} alt="Watermark" className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-4/5 max-w-[580px] opacity-[0.12] z-0 select-none"/>
+    const hsnRows = Array.from(hsnMap.values());
 
-      <div className="relative z-10 space-y-2.5 sm:space-y-3">
+    return (<div className="relative bg-white text-black p-5 sm:p-7 border border-black shadow-lg w-full min-h-[1120px] font-sans text-xs leading-snug select-text overflow-hidden flex flex-col justify-between">
+      {/* Background Watermark Logo */}
+      <img src={GNAPIKA_WATERMARK_BASE64} alt="Watermark" className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-3/4 max-w-[680px] opacity-[0.1] z-0 select-none"/>
+
+      <div className="relative z-10 flex flex-col flex-1 gap-3.5">
         {/* Header Box */}
-        <div className="border border-black p-2.5 sm:p-3 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="shrink-0 w-72 sm:w-80 max-w-[48%]">
-            <img src={GNAPIKA_LOGO_BASE64} alt="Gnapika Computer Shopee" className="w-full h-auto max-h-18 object-contain block"/>
+        <div className="border border-black p-3 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="shrink-0 w-72 sm:w-96 max-w-[50%]">
+            <img src={GNAPIKA_LOGO_BASE64} alt="Gnapika Computer Shopee" className="w-full h-auto max-h-24 object-contain block"/>
           </div>
-          <div className="text-left text-[9px] leading-snug text-black">
+          <div className="text-left text-[11px] leading-relaxed text-black">
+            <div className="font-bold text-xs">{SHOP_DETAILS.name}</div>
             <div>D.No. 38-1-7, Opposite Indira Towers, American Hospital Road, MG Road</div>
             <div>(near P.W.D Grounds / Rythu Bazar), Vijayawada</div>
-            <div className="mt-1.5">Email: {SHOP_DETAILS.email}</div>
+            <div className="mt-1">Email: {SHOP_DETAILS.email}</div>
             <div>Phone No: &nbsp;{SHOP_DETAILS.phone}</div>
-            <div>GSTIN : &nbsp; {SHOP_DETAILS.gstin}</div>
+            <div className="font-semibold">GSTIN : &nbsp; {SHOP_DETAILS.gstin}</div>
           </div>
         </div>
 
         {/* Tax Invoice Banner Title */}
-        <div className="text-center font-black text-sm uppercase tracking-wider py-1">
-          Invoice
+        <div className="text-center font-black text-base uppercase tracking-widest py-1 border-y border-black">
+          Tax Invoice
         </div>
 
         {/* 3-Column Party & Invoice Details Box */}
         <div className="border border-black">
-          <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-black text-[9px]">
+          <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-black text-[11px]">
             {/* Column 1: Bill To Party */}
-            <div className="md:col-span-4 p-2">
-              <div className="font-bold underline mb-1 text-[9.5px]">Bill To Party:</div>
-              <div className="text-gray-600 text-[8.5px]">Party Name &amp; Address:</div>
-              <div className="font-bold text-[10.5px] text-black mt-0.5">{customerName}</div>
-              <div className="text-[9px] mt-0.5">{customerAddress}</div>
+            <div className="md:col-span-4 p-3">
+              <div className="font-bold underline mb-1 text-xs">Bill To Party:</div>
+              <div className="font-bold text-sm text-black">{customerName}</div>
+              <div className="mt-0.5">{customerAddress}</div>
+              {customerPhone !== '-' && <div className="font-mono mt-0.5">Ph: {customerPhone}</div>}
+              {customerGstin !== 'NA' && <div className="font-mono mt-0.5">GSTIN: {customerGstin}</div>}
             </div>
 
             {/* Column 2: Ship To Party */}
-            <div className="md:col-span-4 p-2">
-              <div className="font-bold underline mb-1 text-[9.5px]">Ship To Party:</div>
-              <div className="text-gray-600 text-[8.5px]">Party Name &amp; Address:</div>
-              <div className="font-bold text-[10.5px] text-black mt-0.5">{customerName}</div>
-              <div className="text-[9px] mt-0.5">{customerAddress}</div>
+            <div className="md:col-span-4 p-3">
+              <div className="font-bold underline mb-1 text-xs">Ship To Party:</div>
+              <div className="font-bold text-sm text-black">{customerName}</div>
+              <div className="mt-0.5">{customerAddress}</div>
+              {customerPhone !== '-' && <div className="font-mono mt-0.5">Ph: {customerPhone}</div>}
             </div>
 
             {/* Column 3: Invoice Info */}
-            <div className="md:col-span-4 p-2 space-y-1">
+            <div className="md:col-span-4 p-3 space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-gray-600">Invoice No:</span>
-                <span className="font-mono font-bold">{invoiceNumber}</span>
+                <span className="text-gray-700">Invoice No:</span>
+                <span className="font-mono font-bold text-xs">{invoiceNumber}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-gray-600">Date :</span>
+                <span className="text-gray-700">Date :</span>
                 <span className="font-mono font-bold">{dateStr}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-700">Time :</span>
+                <span className="font-mono font-semibold">{timeStr}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-700">Payment Mode :</span>
+                <span className="font-semibold">{paymentMethod}</span>
               </div>
             </div>
           </div>
 
           {/* ACK / IRN Sub-Row */}
-          <div className="border-t border-black px-2 py-1 flex justify-between text-[8.5px] bg-transparent">
+          <div className="border-t border-black px-3 py-1.5 flex justify-between text-[10px] bg-transparent">
             <span>ACK No : </span>
             <span>Ack Dt : </span>
             <span>IRN No : </span>
           </div>
         </div>
 
-        {/* Items Table (15 Columns Exactly Per Reference Mockup) */}
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse border border-black text-[8.5px]">
+        {/* Items Table */}
+        <div className="overflow-x-auto flex-1">
+          <table className="w-full border-collapse border border-black text-[10.5px]">
             <thead>
-              <tr className="bg-transparent font-bold text-center border-b border-black text-[8px] leading-tight">
-                <th className="border border-black p-1 w-6">S<br />No</th>
-                <th className="border border-black p-1 text-left">Desc of goods<br />Product Name</th>
-                <th className="border border-black p-1 w-16">HSN/SAC</th>
-                <th className="border border-black p-1 w-10">QTY</th>
-                <th className="border border-black p-1 w-12 text-right">Rate</th>
-                <th className="border border-black p-1 w-14 text-right">Gross</th>
-                <th className="border border-black p-1 w-10 text-right">Disc</th>
-                <th className="border border-black p-1 w-14 text-right">Taxable<br />Value</th>
-                <th className="border border-black p-1 w-14 text-right">Basic<br />Value</th>
-                <th className="border border-black p-1 w-8">CGST<br />%</th>
-                <th className="border border-black p-1 w-12 text-right">CGST<br />Value</th>
-                <th className="border border-black p-1 w-8">SGST<br />%</th>
-                <th className="border border-black p-1 w-12 text-right">SGST<br />Value</th>
-                <th className="border border-black p-1 w-10 text-right">IGST</th>
-                <th className="border border-black p-1 w-16 text-right">Total<br />Amount</th>
+              <tr className="bg-gray-50 font-bold text-center border-b border-black text-[10px] leading-tight">
+                <th className="border border-black p-1.5 w-8">S.<br />No</th>
+                <th className="border border-black p-1.5 text-left">Desc of Goods / Product Name</th>
+                <th className="border border-black p-1.5 w-20">HSN/SAC</th>
+                <th className="border border-black p-1.5 w-12">QTY</th>
+                <th className="border border-black p-1.5 w-16 text-right">Rate</th>
+                <th className="border border-black p-1.5 w-16 text-right">Gross</th>
+                <th className="border border-black p-1.5 w-12 text-right">Disc</th>
+                <th className="border border-black p-1.5 w-16 text-right">Taxable<br />Value</th>
+                <th className="border border-black p-1.5 w-10">CGST<br />%</th>
+                <th className="border border-black p-1.5 w-14 text-right">CGST<br />Amt</th>
+                <th className="border border-black p-1.5 w-10">SGST<br />%</th>
+                <th className="border border-black p-1.5 w-14 text-right">SGST<br />Amt</th>
+                <th className="border border-black p-1.5 w-14 text-right">IGST<br />Amt</th>
+                <th className="border border-black p-1.5 w-20 text-right">Total<br />Amount</th>
               </tr>
             </thead>
             <tbody>
               {renderedItems.map((it) => (<tr key={it.index} className="border-b border-black">
-                  <td className="border border-black p-1 text-center font-mono">{it.index}</td>
-                  <td className="border border-black p-1">
-                    <div className="font-bold text-black text-[9px]">{it.name}</div>
-                    {it.serial && (<div className="text-[8px] text-gray-700 font-mono">S.NO: {it.serial}</div>)}
-                    {it.sku && it.sku !== it.hsn && (<div className="text-[7.5px] text-gray-500 font-mono">SKU: {it.sku}</div>)}
+                  <td className="border border-black p-1.5 text-center font-mono">{it.index}</td>
+                  <td className="border border-black p-1.5">
+                    <div className="font-bold text-black text-[11px]">{it.name}</div>
+                    {it.serial && (<div className="text-[9.5px] text-gray-700 font-mono">S.NO: {it.serial}</div>)}
+                    {it.sku && it.sku !== it.hsn && (<div className="text-[9px] text-gray-500 font-mono">SKU: {it.sku}</div>)}
                   </td>
-                  <td className="border border-black p-1 text-center font-mono">{it.hsn}</td>
-                  <td className="border border-black p-1 text-center font-mono font-bold">{it.qty.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{it.rate.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{it.gross.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{it.discount.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{it.taxable.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{it.taxable.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-center font-mono">{(it.gstRate / 2).toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{it.cgstVal.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-center font-mono">{(it.gstRate / 2).toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{it.sgstVal.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">0.00</td>
-                  <td className="border border-black p-1 text-right font-mono font-bold text-black">{it.lineTotal.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-center font-mono font-semibold">{it.hsn}</td>
+                  <td className="border border-black p-1.5 text-center font-mono font-bold">{it.qty.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{it.rate.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{it.gross.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{it.discount.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{it.taxable.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-center font-mono">{it.localRate.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{it.cgstVal.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-center font-mono">{it.localRate.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{it.sgstVal.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{it.igstVal.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono font-bold text-black">{it.lineTotal.toFixed(2)}</td>
                 </tr>))}
 
               {/* Service Charge Row */}
               {serviceCharge > 0 && (<tr className="border-b border-black bg-transparent">
-                  <td className="border border-black p-1 text-center font-mono">{items.length + 1}</td>
-                  <td className="border border-black p-1">
-                    <div className="font-bold text-amber-900 text-[9px]">{serviceChargeDesc}</div>
-                    <div className="text-[8px] text-gray-500 font-mono">SAC: 998713 (Labor / Service)</div>
+                  <td className="border border-black p-1.5 text-center font-mono">{items.length + 1}</td>
+                  <td className="border border-black p-1.5">
+                    <div className="font-bold text-amber-900 text-[11px]">{serviceChargeDesc}</div>
+                    <div className="text-[9.5px] text-gray-500 font-mono">SAC: 998713 (Labor / Service)</div>
                   </td>
-                  <td className="border border-black p-1 text-center font-mono">998713</td>
-                  <td className="border border-black p-1 text-center font-mono font-bold">1.00</td>
-                  <td className="border border-black p-1 text-right font-mono">{serviceCharge.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{serviceCharge.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">0.00</td>
-                  <td className="border border-black p-1 text-right font-mono">{serviceTaxable.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">{serviceTaxable.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-center font-mono">9.00</td>
-                  <td className="border border-black p-1 text-right font-mono">{serviceCgst.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-center font-mono">9.00</td>
-                  <td className="border border-black p-1 text-right font-mono">{serviceSgst.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-mono">0.00</td>
-                  <td className="border border-black p-1 text-right font-mono font-bold text-amber-900">{serviceTotal.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-center font-mono font-semibold">998713</td>
+                  <td className="border border-black p-1.5 text-center font-mono font-bold">1.00</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{serviceCharge.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{serviceCharge.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">0.00</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{serviceTaxable.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-center font-mono">{integratedTax ? '0.00' : '9.00'}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{serviceCgst.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-center font-mono">{integratedTax ? '0.00' : '9.00'}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{serviceSgst.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono">{serviceIgst.toFixed(2)}</td>
+                  <td className="border border-black p-1.5 text-right font-mono font-bold text-amber-900">{serviceTotal.toFixed(2)}</td>
                 </tr>)}
 
               {/* Totals Row */}
-              <tr className="bg-transparent font-bold border-t border-black">
-                <td colSpan={3} className="border border-black p-1 text-center">Total</td>
-                <td className="border border-black p-1 text-center font-mono">{totalQty.toFixed(2)}</td>
-                <td className="border border-black p-1"></td>
-                <td className="border border-black p-1 text-right font-mono">{totalGross.toFixed(2)}</td>
-                <td className="border border-black p-1 text-right font-mono">{totalDisc.toFixed(2)}</td>
-                <td className="border border-black p-1 text-right font-mono">{totalTaxable.toFixed(2)}</td>
-                <td className="border border-black p-1 text-right font-mono">{totalTaxable.toFixed(2)}</td>
-                <td className="border border-black p-1"></td>
-                <td className="border border-black p-1 text-right font-mono">{totalCgstVal.toFixed(2)}</td>
-                <td className="border border-black p-1"></td>
-                <td className="border border-black p-1 text-right font-mono">{totalSgstVal.toFixed(2)}</td>
-                <td className="border border-black p-1 text-right font-mono">0.00</td>
-                <td className="border border-black p-1 text-right font-mono text-[9.5px] font-black">{totalLineAmount.toFixed(2)}</td>
+              <tr className="bg-gray-50 font-bold border-t border-black">
+                <td colSpan={3} className="border border-black p-1.5 text-center">Total</td>
+                <td className="border border-black p-1.5 text-center font-mono">{totalQty.toFixed(2)}</td>
+                <td className="border border-black p-1.5"></td>
+                <td className="border border-black p-1.5 text-right font-mono">{totalGross.toFixed(2)}</td>
+                <td className="border border-black p-1.5 text-right font-mono">{totalDisc.toFixed(2)}</td>
+                <td className="border border-black p-1.5 text-right font-mono">{totalTaxable.toFixed(2)}</td>
+                <td className="border border-black p-1.5"></td>
+                <td className="border border-black p-1.5 text-right font-mono">{totalCgstVal.toFixed(2)}</td>
+                <td className="border border-black p-1.5"></td>
+                <td className="border border-black p-1.5 text-right font-mono">{totalSgstVal.toFixed(2)}</td>
+                <td className="border border-black p-1.5 text-right font-mono">{totalIgstVal.toFixed(2)}</td>
+                <td className="border border-black p-1.5 text-right font-mono text-xs font-black">{totalLineAmount.toFixed(2)}</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        {/* Summary & Totals Box (Below Item Table) */}
+        {/* Summary & Totals Box */}
         <div className="border border-black grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-black">
-          {/* Left Side: Value in Words & PDC Terms */}
-          <div className="md:col-span-7 p-2 flex flex-col justify-between space-y-2">
+          <div className="md:col-span-7 p-3 flex flex-col justify-between gap-2.5">
             <div>
-              <div className="text-[9.5px]">
+              <div className="text-[11px]">
                 <span className="font-bold">Invoice Value in Words :</span>{' '}
                 <span className="font-bold italic text-black">₹ {invoiceAmountInWords(calculatedGrandTotal)}</span>
               </div>
-              <div className="text-[9px] mt-1.5">
+              <div className="text-[10.5px] mt-1.5">
                 <span className="font-bold">Reverse Charge For this Invoice :</span> NA
               </div>
             </div>
 
-            <div className="border border-gray-400 p-1.5 text-[8px] bg-transparent leading-snug">
+            <div className="border border-gray-500 p-2 text-[9.5px] bg-transparent leading-snug">
               <div className="font-bold text-black">
-                21 Days PDC from the date of billing/All payments Should be in the name of GNAPIKA COMPUTER SHOPEE ONLY
+                21 Days PDC from the date of billing / All payments should be in the name of GNAPIKA COMPUTER SHOPEE ONLY
               </div>
               <div className="text-gray-600 italic">
-                (Your Total Outstanding is including Post Dated Cheques)
+                (Your Total Outstanding includes Post Dated Cheques)
               </div>
             </div>
           </div>
 
-          {/* Right Side: Calculations */}
-          <div className="md:col-span-5 p-2 text-[9.5px] space-y-1">
+          <div className="md:col-span-5 p-3 text-[11px] space-y-1">
             <div className="flex justify-between">
               <span className="text-gray-700">Taxable Amount :</span>
               <span className="font-mono font-semibold">₹ {totalTaxable.toFixed(2)}</span>
@@ -307,110 +349,118 @@ export function TaxInvoicePaperView({ invoice }) {
             </div>
             <div className="flex justify-between">
               <span className="text-gray-700">IGST Value :</span>
-              <span className="font-mono">₹ 0.00</span>
+              <span className="font-mono">₹ {totalIgstVal.toFixed(2)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-700">Round off :</span>
               <span className="font-mono text-gray-700">₹ {roundOff >= 0 ? '+' : ''}{roundOff.toFixed(2)}</span>
             </div>
-            <div className="flex justify-between pt-1 border-t border-black text-[11px] font-black text-black">
+            <div className="flex justify-between pt-1.5 border-t border-black text-sm font-black text-black">
               <span>Invoice Value :</span>
               <span className="font-mono">₹ {calculatedGrandTotal.toFixed(2)}</span>
             </div>
 
-            {/* Payment & Dues Status */}
-            {amountPaid > 0 && (<div className="flex justify-between text-[9px] text-emerald-800 font-semibold pt-0.5">
+            {amountPaid > 0 && (<div className="flex justify-between text-[10.5px] text-emerald-800 font-semibold pt-0.5">
                 <span>Payment Recd ({paymentMethod}) :</span>
                 <span className="font-mono font-bold">₹ {amountPaid.toFixed(2)}</span>
               </div>)}
-            {balanceDue > 0 ? (<div className="flex justify-between text-[9.5px] text-rose-800 font-black bg-transparent p-1 border border-rose-300 rounded mt-1">
+            {balanceDue > 0 ? (<div className="flex justify-between text-[11px] text-rose-800 font-black p-1.5 border border-rose-400 rounded mt-1">
                 <span>Balance Due :</span>
                 <span className="font-mono">₹ {balanceDue.toFixed(2)}</span>
-              </div>) : (<div className="flex justify-between text-[8.5px] text-emerald-800 font-bold pt-0.5">
+              </div>) : (<div className="flex justify-between text-[10.5px] text-emerald-800 font-bold pt-0.5">
                 <span>Settlement Status :</span>
                 <span>Fully Paid</span>
               </div>)}
           </div>
         </div>
 
-        {/* RMA DETAILS (GST TAX SUMMARY) Box */}
+        {/* HSN / SAC Summary (GST Tax Breakup) */}
         <div className="border border-black">
-          <div className="font-bold text-[9px] px-2 py-0.5 bg-transparent border-b border-black uppercase tracking-wide">
-            RMA DETAILS (GST TAX BREAKUP)
+          <div className="font-bold text-[10.5px] px-3 py-1 bg-gray-50 border-b border-black uppercase tracking-wide">
+            HSN / SAC Summary (GST Tax Breakup)
           </div>
-          <table className="w-full border-collapse text-[8.5px]">
-            <thead>
-              <tr className="bg-transparent border-b border-black font-bold text-center text-[8px]">
-                <th rowSpan={2} className="border-r border-black p-1 w-1/4">HSN/SAC</th>
-                <th rowSpan={2} className="border-r border-black p-1 w-1/5 text-right">Taxable</th>
-                <th colSpan={2} className="border-r border-black p-1 w-1/6">CGST</th>
-                <th colSpan={2} className="border-r border-black p-1 w-1/6">SGST</th>
-                <th colSpan={2} className="p-1 w-1/6">IGST</th>
-              </tr>
-              <tr className="bg-transparent border-b border-black font-bold text-center text-[7.5px]">
-                <th className="border-r border-black p-0.5">Rate</th>
-                <th className="border-r border-black p-0.5 text-right">Amount</th>
-                <th className="border-r border-black p-0.5">Rate</th>
-                <th className="border-r border-black p-0.5 text-right">Amount</th>
-                <th className="border-r border-black p-0.5">Rate</th>
-                <th className="p-0.5 text-right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(hsnMap).map(([hsn, val]) => (<tr key={hsn} className="border-b border-black">
-                  <td className="border-r border-black p-1 font-mono font-semibold">{hsn}</td>
-                  <td className="border-r border-black p-1 text-right font-mono">{val.taxable.toFixed(2)}</td>
-                  <td className="border-r border-black p-1 text-center font-mono">9.00</td>
-                  <td className="border-r border-black p-1 text-right font-mono">{val.cgst.toFixed(2)}</td>
-                  <td className="border-r border-black p-1 text-center font-mono">9.00</td>
-                  <td className="border-r border-black p-1 text-right font-mono">{val.sgst.toFixed(2)}</td>
-                  <td className="border-r border-black p-1 text-center font-mono">0.00</td>
-                  <td className="p-1 text-right font-mono">0.00</td>
-                </tr>))}
-              <tr className="bg-transparent font-bold border-t border-black">
-                <td className="border-r border-black p-1 text-center">Total</td>
-                <td className="border-r border-black p-1 text-right font-mono">{totalTaxable.toFixed(2)}</td>
-                <td className="border-r border-black p-1"></td>
-                <td className="border-r border-black p-1 text-right font-mono">{totalCgstVal.toFixed(2)}</td>
-                <td className="border-r border-black p-1"></td>
-                <td className="border-r border-black p-1 text-right font-mono">{totalSgstVal.toFixed(2)}</td>
-                <td className="border-r border-black p-1"></td>
-                <td className="p-1 text-right font-mono">0.00</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Footer Box: Terms & Signature */}
-        <div className="border border-black p-2 space-y-2">
-          {/* Time & Prepared By */}
-          <div className="flex justify-between text-[8.5px]">
-            <span>Time: <strong>{timeStr}</strong></span>
-            <span>Prepared By: <strong>Gnapika Computer Shopee</strong></span>
-          </div>
-
-          {/* Terms & Authorized Signatory */}
-          <div className="flex justify-between items-end gap-4 pt-1">
-            <div className="w-2/3">
-              <div className="font-bold underline text-[9px] mb-0.5">Terms &amp; Conditions:</div>
-              <ol className="list-decimal pl-3.5 text-[8px] leading-snug space-y-0.5 text-gray-800">
-                <li>No warranty for burns or physical damage.</li>
-                <li>Goods Once sold will not be taken back.</li>
-                <li>Interest will be charged@24% pa. If this payment not made on or before due date Subject to Vijayawada Jurisdiction.</li>
-                <li>Eleven months warranty as per manufacturers.</li>
-              </ol>
-            </div>
-
-            <div className="w-1/3 text-right">
-              <div className="text-[9px] font-bold">For {SHOP_DETAILS.name}</div>
-              <div className="h-9"></div>
-              <div className="text-[9px] font-bold border-t border-black inline-block pt-0.5 min-w-[130px] text-center">
-                Authorized Signatory
-              </div>
-            </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[10.5px]">
+              <thead>
+                <tr className="bg-transparent border-b border-black font-bold text-center text-[10px]">
+                  <th rowSpan={2} className="border-r border-black p-1.5 w-[18%]">HSN / SAC</th>
+                  <th rowSpan={2} className="border-r border-black p-1.5 w-[9%]">Qty</th>
+                  <th rowSpan={2} className="border-r border-black p-1.5 w-[16%] text-right">Taxable Value</th>
+                  <th colSpan={2} className="border-r border-black p-1">CGST</th>
+                  <th colSpan={2} className="border-r border-black p-1">SGST</th>
+                  <th colSpan={2} className="border-r border-black p-1">IGST</th>
+                  <th rowSpan={2} className="p-1.5 w-[13%] text-right">Total Tax</th>
+                </tr>
+                <tr className="bg-transparent border-b border-black font-bold text-center text-[9.5px]">
+                  <th className="border-r border-black p-1">Rate %</th>
+                  <th className="border-r border-black p-1 text-right">Amount</th>
+                  <th className="border-r border-black p-1">Rate %</th>
+                  <th className="border-r border-black p-1 text-right">Amount</th>
+                  <th className="border-r border-black p-1">Rate %</th>
+                  <th className="border-r border-black p-1 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hsnRows.map((val) => {
+                    const localRate = integratedTax ? 0 : val.rate / 2;
+                    const igstRate = integratedTax ? val.rate : 0;
+                    return (<tr key={`${val.hsn}|${val.rate}`} className="border-b border-black">
+                      <td className="border-r border-black p-1.5 font-mono font-semibold text-center">{val.hsn}</td>
+                      <td className="border-r border-black p-1.5 text-center font-mono">{val.qty.toFixed(2)}</td>
+                      <td className="border-r border-black p-1.5 text-right font-mono">{val.taxable.toFixed(2)}</td>
+                      <td className="border-r border-black p-1.5 text-center font-mono">{localRate.toFixed(2)}</td>
+                      <td className="border-r border-black p-1.5 text-right font-mono">{val.cgst.toFixed(2)}</td>
+                      <td className="border-r border-black p-1.5 text-center font-mono">{localRate.toFixed(2)}</td>
+                      <td className="border-r border-black p-1.5 text-right font-mono">{val.sgst.toFixed(2)}</td>
+                      <td className="border-r border-black p-1.5 text-center font-mono">{igstRate.toFixed(2)}</td>
+                      <td className="border-r border-black p-1.5 text-right font-mono">{val.igst.toFixed(2)}</td>
+                      <td className="p-1.5 text-right font-mono font-semibold">{val.totalTax.toFixed(2)}</td>
+                    </tr>);
+                })}
+                <tr className="bg-gray-50 font-bold border-t border-black">
+                  <td className="border-r border-black p-1.5 text-center">Total</td>
+                  <td className="border-r border-black p-1.5 text-center font-mono">{totalQty.toFixed(2)}</td>
+                  <td className="border-r border-black p-1.5 text-right font-mono">{totalTaxable.toFixed(2)}</td>
+                  <td className="border-r border-black p-1.5"></td>
+                  <td className="border-r border-black p-1.5 text-right font-mono">{totalCgstVal.toFixed(2)}</td>
+                  <td className="border-r border-black p-1.5"></td>
+                  <td className="border-r border-black p-1.5 text-right font-mono">{totalSgstVal.toFixed(2)}</td>
+                  <td className="border-r border-black p-1.5"></td>
+                  <td className="border-r border-black p-1.5 text-right font-mono">{totalIgstVal.toFixed(2)}</td>
+                  <td className="p-1.5 text-right font-mono">{totalTaxAll.toFixed(2)}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
+      </div>
 
+      {/* Footer Box: Terms & Signature (Pinned to Bottom of Page) */}
+      <div className="relative z-10 border border-black p-3 mt-3.5 space-y-2">
+        <div className="flex justify-between text-[10px]">
+          <span>Time: <strong>{timeStr}</strong></span>
+          <span>Prepared By: <strong>{SHOP_DETAILS.name}</strong></span>
+        </div>
+
+        <div className="flex justify-between items-end gap-4 pt-1">
+          <div className="w-2/3">
+            <div className="font-bold underline text-[10.5px] mb-1">Terms &amp; Conditions:</div>
+            <ol className="list-decimal pl-4 text-[9.5px] leading-snug space-y-0.5 text-gray-800">
+              <li>No warranty for burns or physical damage.</li>
+              <li>Goods once sold will not be taken back.</li>
+              <li>Interest will be charged @ 24% p.a. if payment is not made on or before due date. Subject to Vijayawada Jurisdiction.</li>
+              <li>Eleven months warranty as per manufacturers.</li>
+            </ol>
+          </div>
+
+          <div className="w-1/3 text-right">
+            <div className="text-[10.5px] font-bold">For {SHOP_DETAILS.name}</div>
+            <div className="h-12"></div>
+            <div className="text-[10.5px] font-bold border-t border-black inline-block pt-1 min-w-[160px] text-center">
+              Authorized Signatory
+            </div>
+          </div>
+        </div>
       </div>
     </div>);
 }

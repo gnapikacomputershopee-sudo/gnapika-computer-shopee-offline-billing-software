@@ -21,7 +21,7 @@ export default async function InvoiceDetailPage({ params: routeParams }) {
         gst_rate_snapshot,
         taxable_amount,
         line_total,
-        products ( name, sku, description )
+        products ( name, sku, description, catalog_details )
       )
     `)
         .eq('id', params.id)

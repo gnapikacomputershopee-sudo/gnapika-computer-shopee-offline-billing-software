@@ -235,21 +235,57 @@ export async function POST(request) {
             const productName = item.product_name;
             let productId = item.product_id;
             // If product ID is not provided, look up or create product in DB
+            const cleanHsn = typeof item.hsn_code === 'string' ? item.hsn_code.replace(/\s+/g, '').trim() : '';
+            if (productId && cleanHsn) {
+                const { data: matchedProd } = await supabaseService
+                    .from('products')
+                    .select('id, description, catalog_details')
+                    .eq('organization_id', context.organization_id)
+                    .eq('id', productId)
+                    .maybeSingle();
+                if (matchedProd && !matchedProd.catalog_details?.hsn) {
+                    const nextDetails = { ...(matchedProd.catalog_details || {}), hsn: cleanHsn };
+                    const nextDesc = matchedProd.description && /HSN:\s*\d{4,8}/i.test(matchedProd.description)
+                        ? matchedProd.description
+                        : [`HSN: ${cleanHsn}`, matchedProd.description].filter(Boolean).join(' | ');
+                    await supabaseService
+                        .from('products')
+                        .update({ catalog_details: nextDetails, description: nextDesc })
+                        .eq('id', matchedProd.id)
+                        .eq('organization_id', context.organization_id);
+                }
+            }
             if (!productId && productName) {
                 const { data: existingProd, error: productLookupError } = await supabaseService
                     .from('products')
-                    .select('id, sku, description')
+                    .select('id, sku, description, catalog_details')
                     .eq('organization_id', context.organization_id)
                     .eq('name', productName)
                     .maybeSingle();
                 if (productLookupError) throw productLookupError;
                 if (existingProd) {
                     productId = existingProd.id;
+                    if (cleanHsn && !existingProd.catalog_details?.hsn) {
+                        const nextDetails = { ...(existingProd.catalog_details || {}), hsn: cleanHsn };
+                        const nextDesc = existingProd.description && /HSN:\s*\d{4,8}/i.test(existingProd.description)
+                            ? existingProd.description
+                            : [`HSN: ${cleanHsn}`, existingProd.description].filter(Boolean).join(' | ');
+                        await supabaseService
+                            .from('products')
+                            .update({ catalog_details: nextDetails, description: nextDesc })
+                            .eq('id', existingProd.id)
+                            .eq('organization_id', context.organization_id);
+                    }
                 }
                 else {
                     // Auto-create product
                     const generatedSku = item.sku || `${productName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}-${randomUUID().slice(0, 8).toUpperCase()}`;
-                    const desc = [item.hsn_code && `HSN: ${item.hsn_code}`, `Unit Cost: ₹${item.rate}`].filter(Boolean).join(' | ');
+                    const desc = [cleanHsn && `HSN: ${cleanHsn}`, `Unit Cost: ₹${item.rate}`].filter(Boolean).join(' | ');
+                    const catalogDetails = {
+                        ...(cleanHsn ? { hsn: cleanHsn } : {}),
+                        ...(Number.isFinite(Number(item.rate)) ? { purchaseCost: Math.round(Number(item.rate) * 100) } : {}),
+                        tax: Math.round((Number(item.cgst_rate || 0) + Number(item.sgst_rate || 0) + Number(item.igst_rate || 0)) * 100),
+                    };
                     const { data: newProd, error: prodErr } = await supabaseService
                         .from('products')
                         .insert([{
@@ -257,6 +293,7 @@ export async function POST(request) {
                             name: productName,
                             sku: generatedSku,
                             description: desc,
+                            catalog_details: catalogDetails,
                         }])
                         .select('id, sku')
                         .single();

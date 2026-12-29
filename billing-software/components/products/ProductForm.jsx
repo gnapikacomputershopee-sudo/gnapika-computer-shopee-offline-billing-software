@@ -42,6 +42,8 @@ export function ProductForm({ categories = [] }) {
     const [customCompany, setCustomCompany] = useState('');
     const [accessoryName, setAccessoryName] = useState('');
     const [modelName, setModelName] = useState('');
+    const [hsnCode, setHsnCode] = useState('');
+    const [gstRate, setGstRate] = useState('18');
     const [quantity, setQuantity] = useState('10');
     const [costForEach, setCostForEach] = useState('350');
     const [categoryId, setCategoryId] = useState('');
@@ -148,6 +150,11 @@ export function ProductForm({ categories = [] }) {
             toast.error('Please enter an Accessory Name');
             return;
         }
+        const cleanHsn = hsnCode.replace(/\s+/g, '').trim();
+        if (cleanHsn && !/^\d{4,8}$/.test(cleanHsn)) {
+            toast.error('Enter a valid HSN/SAC code (4 to 8 digits).');
+            return;
+        }
         const fullProductName = `${selectedCompany ? selectedCompany + ' ' : ''}${accessoryName.trim()}${modelName.trim() ? ' - ' + modelName.trim() : ''}`;
         const skuCode = `${(selectedCompany || 'PRD').substring(0, 4).toUpperCase()}-${(modelName || accessoryName).substring(0, 4).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
         setLoading(true);
@@ -158,10 +165,17 @@ export function ProductForm({ categories = [] }) {
                 company: selectedCompany,
                 accessory_name: accessoryName.trim(),
                 model_name: modelName.trim(),
+                hsn: cleanHsn,
+                gst_rate: parseFloat(gstRate) || 18,
                 quantity: parseFloat(quantity) || 0,
                 cost_price: parseFloat(costForEach) || 0,
                 category_id: categoryId || null,
-                description: `Company: ${selectedCompany} | Model: ${modelName || 'Universal'} | Unit Cost: ₹${costForEach}`,
+                description: [
+                    cleanHsn && `HSN: ${cleanHsn}`,
+                    `Company: ${selectedCompany}`,
+                    `Model: ${modelName || 'Universal'}`,
+                    `Unit Cost: ₹${costForEach}`,
+                ].filter(Boolean).join(' | '),
                 barcodes: barcodeValue.trim()
                     ? [{ value: barcodeValue.trim(), type: barcodeType }]
                     : [],
@@ -236,6 +250,42 @@ export function ProductForm({ categories = [] }) {
                 <span>Model Name</span>
               </label>
               <input type="text" placeholder="e.g. iPhone 15 Pro, Galaxy S24, Universal" value={modelName} onChange={(e) => setModelName(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"/>
+            </div>
+
+            {/* HSN / SAC Code & GST Rate */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
+                  HSN / SAC Code
+                </label>
+                <input type="text" inputMode="numeric" maxLength={8} placeholder="e.g. 8471, 84713010, 8528" value={hsnCode} onChange={(e) => setHsnCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))} className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono font-semibold focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"/>
+                <div className="flex gap-1.5 flex-wrap mt-1.5">
+                  {[
+                    { code: '8471', label: 'PC/Laptop' },
+                    { code: '847160', label: 'Peripherals' },
+                    { code: '8528', label: 'Monitor' },
+                    { code: '8525', label: 'CCTV' },
+                    { code: '998713', label: 'Service' },
+                  ].map((item) => (
+                    <button key={item.code} type="button" onClick={() => setHsnCode(item.code)} className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono transition">
+                      {item.code} ({item.label})
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
+                  GST Rate (%)
+                </label>
+                <select value={gstRate} onChange={(e) => setGstRate(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                  <option value="0">0% (Exempt)</option>
+                  <option value="5">5% (2.5% + 2.5%)</option>
+                  <option value="12">12% (6% + 6%)</option>
+                  <option value="18">18% (9% + 9%)</option>
+                  <option value="28">28% (14% + 14%)</option>
+                </select>
+              </div>
             </div>
 
             {/* Quantity and Cost For EACH */}

@@ -188,13 +188,25 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
             console.warn('Product remote search notice:', err);
         }
     };
+    const extractProductHsn = (product) => {
+        const fromCatalog = typeof product?.catalog_details?.hsn === 'string' ? product.catalog_details.hsn.trim() : '';
+        if (fromCatalog) return fromCatalog;
+        if (typeof product?.hsn_code === 'string' && product.hsn_code.trim()) return product.hsn_code.trim();
+        if (typeof product?.description === 'string') {
+            const match = product.description.match(/HSN:\s*(\d{4,8})/i);
+            if (match?.[1]) return match[1];
+        }
+        return '';
+    };
     // Add Product to Cart (Allows duplicate barcode scan to increment quantity)
     const addToCart = (product, customPrice) => {
         const itemPrice = customPrice !== undefined ? customPrice : extractProductPrice(product);
+        const hsnCode = extractProductHsn(product);
         const existingIndex = cart.findIndex((item) => item.product_id === product.id);
         if (existingIndex > -1) {
             const updated = [...cart];
             updated[existingIndex].quantity += 1;
+            if (!updated[existingIndex].hsn_code && hsnCode) updated[existingIndex].hsn_code = hsnCode;
             const taxable = Math.max(0, updated[existingIndex].quantity * updated[existingIndex].unit_price - (updated[existingIndex].discount || 0));
             updated[existingIndex].line_total = Math.round(taxable * 1.18 * 100) / 100;
             setCart(updated);
@@ -209,6 +221,7 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
                     product_id: product.id,
                     name: product.name,
                     sku: product.sku,
+                    hsn_code: hsnCode || undefined,
                     unit_price: itemPrice,
                     quantity: 1,
                     discount: 0,
@@ -384,8 +397,8 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
     };
     return (<div className="space-y-8">
       {/* Generated Bill Template Modal */}
-      {generatedInvoice && (<div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-3xl max-w-4xl w-full p-4 sm:p-6 shadow-2xl relative my-auto space-y-4">
+      {generatedInvoice && (<div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-2xl max-w-[96vw] xl:max-w-[1320px] w-full p-3 sm:p-5 shadow-2xl relative my-auto space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-600"/>
@@ -399,7 +412,7 @@ export function POSBillingTerminal({ billingScope, initialProducts = [], initial
             </div>
 
             {/* Exact Paper View */}
-            <div className="overflow-x-auto max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white">
+            <div className="overflow-x-auto max-h-[82vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white">
               <TaxInvoicePaperView invoice={generatedInvoice}/>
             </div>
 

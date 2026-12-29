@@ -40,7 +40,7 @@ export function InvoiceDetailView({ invoice }) {
     const grandTotal = parseFloat(inv.total_grand_amount || inv.grand_total || 0);
     const amountPaid = parseFloat(inv.amount_paid !== undefined ? inv.amount_paid : grandTotal);
     const balanceDue = parseFloat(inv.balance_due !== undefined ? inv.balance_due : Math.max(0, grandTotal - amountPaid).toString());
-    return (<div className="max-w-4xl mx-auto space-y-6">
+    return (<div className="w-full max-w-[1400px] mx-auto px-2 sm:px-4 space-y-6">
       {/* Action Header - Hidden on Print */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:hidden">
         <Link href="/dashboard/billing" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition">
